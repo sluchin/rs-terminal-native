@@ -6,7 +6,33 @@ WebView を使わず、Rust だけで描画するクロスプラットフォー�
 
 ## 状況
 
-開発の準備中です。まだ動くものはありません。実装の順序と方式は [TODO.md](TODO.md) にあります。
+試作の段階です。シェルの起動と、入出力の表示、日本語入力ができます。色と属性、スクロールバック、コピーと貼り付け、タブと分割は、まだありません。実装の順序と方式は [TODO.md](TODO.md) にあります。
+
+## 実行
+
+```bash
+cargo run --release -p rs-terminal-native
+```
+
+日本語入力を調べるときは、ログを出します。
+
+```bash
+RUST_LOG=rs_terminal_native=debug cargo run --release -p rs-terminal-native 2> ime.log
+```
+
+このログには、打った文字がそのまま残ります。パスワードを打たないでください。
+
+Wayland のセッションで X11 (XWayland) の動きを確かめるときは、`WAYLAND_DISPLAY=` を付けて実行します。
+
+## テスト
+
+```bash
+cargo test
+cargo clippy --all-targets -- -D warnings
+cargo tarpaulin
+```
+
+カバレッジは 100% を保ちます (`tarpaulin.toml`)。ウィンドウを開く `main` だけは、対象から除いています。
 
 ## 技術構成 (予定)
 

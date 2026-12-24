@@ -1,0 +1,5 @@
+[default]
+workspace = true
+exclude-files = ["crates/*/tests/*"]
+target-dir = "target/tarpaulin"
+fail-under = 100
