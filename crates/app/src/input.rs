@@ -1,40 +1,96 @@
 //! 画面の入力を, 端末へ送る文字列にします.
 
-use eframe::egui::{Event, ImeEvent, Key as EguiKey, Modifiers};
+use eframe::egui::{Event, ImeEvent, Key as EguiKey, Modifiers, MouseWheelUnit};
 use rs_terminal_native_core::keys::{encode, Key, Mods};
+use rs_terminal_native_core::paste;
+use rs_terminal_native_core::terminal::{Modes, Scroll};
+
+/// ホイールの 1 目盛りで移動する行数.
+const WHEEL_LINES: f32 = 3.0;
 
 /// 入力の状態.
 #[derive(Debug, Default)]
 pub struct Input {
     /// IME で変換中の文字. 変換していなければ空.
     pub preedit: String,
+    /// 1 行に満たないで残った, ホイールの移動量 (行).
+    wheel: f32,
+}
+
+/// 画面の出来事から決まる操作.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Actions {
+    /// 端末へ送る文字列.
+    pub data: String,
+    /// 表示する位置の移動 (順に行う).
+    pub scrolls: Vec<Scroll>,
+    /// 選んでいる文字列をコピーする.
+    pub copy: bool,
+    /// クリップボードの文字列を貼り付ける (文字列は, 後の出来事で届く).
+    pub paste: bool,
 }
 
 impl Input {
-    /// 画面の出来事を順に処理して, 端末へ送る文字列を返します.
+    /// 画面の出来事を順に処理して, 行う操作を返します.
     ///
     /// # Arguments
     ///
     /// * `events` - 画面の出来事.
     /// * `modifiers` - 押している修飾キー.
-    /// * `app_cursor` - アプリケーションカーソルモードかどうか.
+    /// * `modes` - 端末の状態.
+    /// * `cell_height` - 1 行の高さ (ホイールの移動量が点のときに使う).
     pub fn translate(
         &mut self,
         events: &[Event],
         modifiers: Modifiers,
-        app_cursor: bool,
-    ) -> String {
-        let mut out = String::new();
+        modes: Modes,
+        cell_height: f32,
+    ) -> Actions {
+        let mut actions = Actions::default();
+        let out = &mut actions.data;
         for event in events {
             match event {
-                Event::Ime(ImeEvent::Preedit { text, .. }) => self.preedit.clone_from(text),
+                Event::Ime(ImeEvent::Preedit { text, .. }) => {
+                    self.preedit.clone_from(text);
+                    // 変換を始めたら, 入力する位置を表示する
+                    if !text.is_empty() {
+                        actions.scrolls.push(Scroll::Bottom);
+                    }
+                }
                 Event::Ime(ImeEvent::Commit(text)) => {
                     self.preedit.clear();
                     out.push_str(text);
                 }
                 // Alt と押した文字は, キーの出来事で送る
                 Event::Text(text) if !modifiers.alt => out.push_str(text),
-                Event::Paste(text) => out.push_str(text),
+                Event::Paste(text) | Event::MiddleClickPaste { text, .. } => {
+                    out.push_str(&paste::encode(text, modes.bracketed_paste));
+                }
+                // rs-terminal と同じく, Ctrl (macOS は Cmd) と Shift を押して, コピーと貼り付けをする
+                Event::Key {
+                    key: key @ (EguiKey::C | EguiKey::V),
+                    pressed: true,
+                    modifiers,
+                    ..
+                } if modifiers.command && modifiers.shift && !modifiers.alt => {
+                    if *key == EguiKey::C {
+                        actions.copy = true;
+                    } else {
+                        actions.paste = true;
+                    }
+                }
+                Event::Key {
+                    key: key @ (EguiKey::PageUp | EguiKey::PageDown),
+                    pressed: true,
+                    modifiers,
+                    ..
+                } if self.preedit.is_empty() && modifiers.shift_only() && !modes.alt_screen => {
+                    actions.scrolls.push(if *key == EguiKey::PageUp {
+                        Scroll::PageUp
+                    } else {
+                        Scroll::PageDown
+                    });
+                }
                 Event::Key {
                     key,
                     pressed: true,
@@ -47,15 +103,45 @@ impl Input {
                         shift: modifiers.shift,
                     };
                     if let Some(text) =
-                        terminal_key(*key).and_then(|key| encode(key, mods, app_cursor))
+                        terminal_key(*key).and_then(|key| encode(key, mods, modes.app_cursor))
                     {
                         out.push_str(&text);
+                    }
+                }
+                Event::MouseWheel { unit, delta, .. } => {
+                    let lines = self.wheel_lines(*unit, delta.y, cell_height);
+                    if lines == 0 {
+                        continue;
+                    }
+                    if !modes.alt_screen {
+                        actions.scrolls.push(Scroll::Lines(lines));
+                    } else if modes.alt_scroll {
+                        let key = if lines > 0 { Key::Up } else { Key::Down };
+                        if let Some(text) = encode(key, Mods::default(), modes.app_cursor) {
+                            out.push_str(&text.repeat(lines.unsigned_abs() as usize));
+                        }
                     }
                 }
                 _ => {}
             }
         }
-        out
+        // 入力を送るときは, 最新の行を表示する (ホイールから作った矢印キーは, 別の画面だけ)
+        if !actions.data.is_empty() {
+            actions.scrolls.push(Scroll::Bottom);
+        }
+        actions
+    }
+
+    /// ホイールの移動量を, 移動する行数にします (正の数は, 過去の方へ).
+    fn wheel_lines(&mut self, unit: MouseWheelUnit, delta: f32, cell_height: f32) -> i32 {
+        self.wheel += match unit {
+            MouseWheelUnit::Point => delta / cell_height,
+            // 1 画面分の移動は, ホイールの装置からは届かないので, 行と同じに扱う
+            MouseWheelUnit::Line | MouseWheelUnit::Page => delta * WHEEL_LINES,
+        };
+        let lines = self.wheel.trunc();
+        self.wheel -= lines;
+        lines as i32
     }
 }
 

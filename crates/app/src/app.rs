@@ -2,10 +2,12 @@
 
 use eframe::egui;
 use rs_pty::shell::Shell;
+use rs_terminal_native_core::colors::Theme;
 use rs_terminal_native_core::session::Session;
 use rs_terminal_native_core::terminal::Size;
 
 use crate::input::Input;
+use crate::mouse::{Action, Grid, Mouse, AUTO_SCROLL_INTERVAL};
 use crate::view;
 
 /// 画面の大きさが決まるまでの, 端末の大きさ.
@@ -24,6 +26,7 @@ pub fn report(result: Result<(), String>) {
 pub struct App {
     session: Session,
     input: Input,
+    mouse: Mouse,
     title: String,
     x11: bool,
 }
@@ -47,6 +50,7 @@ impl App {
         Ok(Self {
             session,
             input: Input::default(),
+            mouse: Mouse::default(),
             title: String::new(),
             x11,
         })
@@ -58,13 +62,36 @@ impl App {
     }
 }
 
+impl App {
+    /// 文字を選ぶ操作を行います.
+    fn select(&mut self, context: &egui::Context, action: Action) {
+        let mut terminal = self.session.terminal();
+        match action {
+            Action::Start(position, unit) => terminal.start_selection(position, unit),
+            Action::Extend(position) => terminal.extend_selection(position),
+            Action::Scroll(scroll) => terminal.scroll(scroll),
+            Action::Finish => {
+                // X11 と Wayland では, 中クリックで貼り付けられるようになる
+                if let Some(text) = terminal.selected_text() {
+                    context.output_mut(|output| {
+                        output
+                            .commands
+                            .push(egui::OutputCommand::TextSelectionSettled(text));
+                    });
+                }
+            }
+        }
+    }
+}
+
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         if self.session.exited() {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
-        let size = view::grid_size(ui.max_rect().size(), view::cell_size(ui));
+        let cell = view::cell_size(ui);
+        let size = view::grid_size(ui.max_rect().size(), cell);
         report(self.session.resize(size));
 
         let (events, modifiers) = ui.input(|i| (i.events.clone(), i.modifiers));
@@ -76,17 +103,44 @@ impl eframe::App for App {
                 log::debug!("input: {event:?}");
             }
         }
-        let app_cursor = self.session.terminal().app_cursor();
-        let data = self.input.translate(&events, modifiers, app_cursor);
-        if !data.is_empty() {
-            log::debug!("send: {data:?}");
-            report(self.session.write(&data));
+        let modes = self.session.terminal().modes();
+        let actions = self.input.translate(&events, modifiers, modes, cell.y);
+        for scroll in actions.scrolls {
+            self.session.terminal().scroll(scroll);
+        }
+        let grid = Grid {
+            area: ui.max_rect(),
+            cell,
+            size,
+        };
+        let time = ui.input(|i| i.time);
+        for action in self.mouse.translate(&events, time, grid) {
+            self.select(ui.ctx(), action);
+        }
+        if self.mouse.dragging() {
+            // マウスを動かさなくても, 画面の外へのドラッグで移動を続ける
+            ui.ctx()
+                .request_repaint_after_secs(AUTO_SCROLL_INTERVAL as f32);
+        }
+        if actions.copy {
+            if let Some(text) = self.session.terminal().selected_text() {
+                ui.ctx().copy_text(text);
+            }
+        }
+        if actions.paste {
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+        }
+        if !actions.data.is_empty() {
+            log::debug!("send: {:?}", actions.data);
+            self.session.terminal().clear_selection();
+            report(self.session.write(&actions.data));
         }
 
         let (screen, title) = {
             let terminal = self.session.terminal();
             let title = terminal.title().unwrap_or(TITLE).to_string();
-            (terminal.screen(), title)
+            (terminal.screen(Theme::default()), title)
         };
         if title != self.title {
             ui.ctx()

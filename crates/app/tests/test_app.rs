@@ -2,10 +2,14 @@
 
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Event, Key, Modifiers, RawInput, ViewportCommand, ViewportId};
+use eframe::egui::{
+    self, pos2, Event, Key, Modifiers, OutputCommand, PointerButton, RawInput, ViewportCommand,
+    ViewportId,
+};
 use eframe::App as _;
 use rs_pty::shell::Shell;
 use rs_terminal_native::app::{report, App, TITLE};
+use rs_terminal_native_core::colors::Theme;
 
 fn sh(script: &str) -> Shell {
     Shell {
@@ -34,7 +38,7 @@ fn frame(context: &egui::Context, app: &mut App, events: Vec<Event>) -> Vec<View
 }
 
 fn text(app: &App) -> String {
-    let screen = app.session().terminal().screen();
+    let screen = app.session().terminal().screen(Theme::default());
     screen.cells.iter().map(|c| c.text.as_str()).collect()
 }
 
@@ -107,4 +111,94 @@ fn reports_failures_without_stopping() {
         env: Vec::new(),
     };
     assert!(App::new(egui::Context::default(), &shell, false).is_err());
+}
+
+#[test]
+fn scrolls_back_with_shift_page_up() {
+    let context = egui::Context::default();
+    let script = "i=0; while [ $i -lt 2000 ]; do echo line$i; i=$((i+1)); done; read line";
+    let mut app = App::new(context.clone(), &sh(script), false).unwrap();
+    frames_until(&context, &mut app, |app, _| text(app).contains("line1999"));
+    let page_up = Event::Key {
+        key: Key::PageUp,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::SHIFT,
+    };
+    frame(&context, &mut app, vec![page_up]);
+    assert!(app.session().terminal().screen(Theme::default()).offset > 0);
+    frame(&context, &mut app, vec![Event::Text("a".to_string())]);
+    assert_eq!(app.session().terminal().screen(Theme::default()).offset, 0);
+}
+
+#[test]
+fn selects_copies_and_pastes() {
+    let context = egui::Context::default();
+    let mut app = App::new(context.clone(), &sh("echo hello; read line"), false).unwrap();
+    frames_until(&context, &mut app, |app, _| text(app).contains("hello"));
+
+    let button = |x: f32, pressed| Event::PointerButton {
+        pos: pos2(x, 2.0),
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let commands = |app: &mut App, events| {
+        let input = RawInput {
+            events,
+            ..Default::default()
+        };
+        let mut output = context.run_ui(input, |ui| {
+            app.ui(ui, &mut eframe::Frame::_new_kittest());
+        });
+        output.textures_delta.clear();
+        output.platform_output.commands
+    };
+    let settled = commands(&mut app, vec![button(1.0, true), button(5000.0, false)]);
+    assert!(matches!(
+        &settled[..],
+        [OutputCommand::TextSelectionSettled(t)] if t.starts_with("hello")
+    ));
+
+    let shift = Modifiers {
+        shift: true,
+        ..Modifiers::COMMAND
+    };
+    let key = |key| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: shift,
+    };
+    let copied = commands(&mut app, vec![key(Key::C)]);
+    assert!(matches!(
+        &copied[..],
+        [OutputCommand::CopyText(t)] if t.starts_with("hello")
+    ));
+    let sent = frame(&context, &mut app, vec![key(Key::V)]);
+    assert!(sent.contains(&ViewportCommand::RequestPaste));
+    // 何も選んでいなければ, コピーしない
+    frame(&context, &mut app, vec![Event::Paste("x".to_string())]);
+    assert!(commands(&mut app, vec![key(Key::C)]).is_empty());
+}
+
+#[test]
+fn scrolls_while_dragging_above_the_window() {
+    let context = egui::Context::default();
+    let script = "i=0; while [ $i -lt 2000 ]; do echo line$i; i=$((i+1)); done; read line";
+    let mut app = App::new(context.clone(), &sh(script), false).unwrap();
+    frames_until(&context, &mut app, |app, _| text(app).contains("line1999"));
+    let press = Event::PointerButton {
+        pos: pos2(1.0, 2.0),
+        button: PointerButton::Primary,
+        pressed: true,
+        modifiers: Modifiers::NONE,
+    };
+    let above = Event::PointerMoved(pos2(1.0, -10.0));
+    frame(&context, &mut app, vec![press, above]);
+    frames_until(&context, &mut app, |app, _| {
+        app.session().terminal().screen(Theme::default()).offset > 0
+    });
 }

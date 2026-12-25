@@ -1,6 +1,7 @@
 use eframe::egui::{self, pos2, vec2, Rect};
-use rs_terminal_native::view::{cell_size, draw, grid_size, ime_rect, is_x11};
-use rs_terminal_native_core::terminal::{Size, Terminal};
+use rs_terminal_native::view::{cell_size, draw, grid_size, ime_rect, is_x11, scrollbar_rect};
+use rs_terminal_native_core::colors::Theme;
+use rs_terminal_native_core::terminal::{Screen, Size, Terminal};
 
 #[test]
 fn counts_the_characters_that_fit() {
@@ -26,8 +27,8 @@ fn moves_the_ime_position_below_the_line_on_x11() {
 #[test]
 fn draws_the_screen_and_asks_for_the_ime() {
     let mut terminal = Terminal::new(Size { cols: 20, rows: 3 });
-    terminal.advance("abc 漢".as_bytes());
-    let screen = terminal.screen();
+    terminal.advance("abc 漢\x1b[1;3;4;9;44mx\x1b[0;4:2my\x1b[0;7m ".as_bytes());
+    let screen = terminal.screen(Theme::default());
     let context = egui::Context::default();
     for preedit in ["", "にほ"] {
         let mut output = context.run_ui(egui::RawInput::default(), |ui| {
@@ -39,4 +40,28 @@ fn draws_the_screen_and_asks_for_the_ime() {
         // テストではテクスチャを描画の装置へ送らないので, 捨てることを知らせる
         output.textures_delta.clear();
     }
+}
+
+#[test]
+fn shows_the_position_only_while_scrolled_back() {
+    let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(100.0, 100.0));
+    let mut screen = Screen {
+        rows: 10,
+        history: 30,
+        ..Default::default()
+    };
+    assert_eq!(scrollbar_rect(area, &screen), None);
+    screen.offset = 30;
+    let top = scrollbar_rect(area, &screen).unwrap();
+    assert_eq!((top.top(), top.height()), (0.0, 25.0));
+    screen.offset = 15;
+    assert_eq!(scrollbar_rect(area, &screen).unwrap().top(), 37.5);
+    // 履歴が長くても, 帯は見える高さにする
+    screen.history = 10_000;
+    assert_eq!(scrollbar_rect(area, &screen).unwrap().height(), 12.0);
+    let context = egui::Context::default();
+    let mut output = context.run_ui(egui::RawInput::default(), |ui| {
+        draw(ui, &screen, "", false);
+    });
+    output.textures_delta.clear();
 }

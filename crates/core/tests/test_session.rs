@@ -4,6 +4,7 @@ use std::sync::mpsc::{channel, Receiver};
 use std::time::{Duration, Instant};
 
 use rs_pty::shell::Shell;
+use rs_terminal_native_core::colors::Theme;
 use rs_terminal_native_core::session::{login_shell, Session};
 use rs_terminal_native_core::terminal::Size;
 
@@ -27,7 +28,7 @@ fn spawn(script: &str) -> (Session, Receiver<()>) {
 }
 
 fn text(session: &Session) -> String {
-    let screen = session.terminal().screen();
+    let screen = session.terminal().screen(Theme::default());
     screen.cells.iter().map(|c| c.text.as_str()).collect()
 }
 
