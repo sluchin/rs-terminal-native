@@ -1,15 +1,46 @@
 //! 端末の画面を描きます.
 
 use eframe::egui::output::IMEOutput;
-use eframe::egui::{Align2, Color32, FontId, IMEPurpose, Pos2, Rect, Stroke, StrokeKind, Ui, Vec2};
-use rs_terminal_native_core::terminal::{Screen, Size};
+use eframe::egui::text::{LayoutJob, TextFormat};
+use eframe::egui::{
+    Color32, FontId, IMEPurpose, Painter, Pos2, Rect, Stroke, StrokeKind, Ui, Vec2,
+};
+use rs_terminal_native_core::colors::{Rgb, Theme};
+use rs_terminal_native_core::terminal::{Cell, Screen, Size, Underline};
 
 /// 文字の大きさ.
 const FONT_SIZE: f32 = 15.0;
-/// 背景の色.
-const BACKGROUND: Color32 = Color32::from_rgb(0x1e, 0x1e, 0x1e);
-/// 文字の色.
-const FOREGROUND: Color32 = Color32::from_rgb(0xd4, 0xd4, 0xd4);
+/// 太字にするために, ずらして重ねる幅.
+const BOLD_OFFSET: f32 = 0.6;
+
+/// 選んでいる範囲に重ねる色 (白の 30%).
+const SELECTION: Color32 = Color32::from_rgba_premultiplied(77, 77, 77, 77);
+/// 表示している位置を示す帯の幅.
+const SCROLLBAR_WIDTH: f32 = 4.0;
+/// 表示している位置を示す帯の, 最小の高さ.
+const SCROLLBAR_MIN_HEIGHT: f32 = 12.0;
+
+/// 表示している位置を示す帯の範囲. さかのぼっていなければ [`None`].
+pub fn scrollbar_rect(area: Rect, screen: &Screen) -> Option<Rect> {
+    if screen.offset == 0 {
+        return None;
+    }
+    let total = (screen.history + screen.rows) as f32;
+    let height = (area.height() * screen.rows as f32 / total)
+        .max(SCROLLBAR_MIN_HEIGHT)
+        .min(area.height());
+    let above = (screen.history - screen.offset) as f32 / screen.history as f32;
+    let top = area.top() + (area.height() - height) * above;
+    Some(Rect::from_min_size(
+        Pos2::new(area.right() - SCROLLBAR_WIDTH, top),
+        Vec2::new(SCROLLBAR_WIDTH, height),
+    ))
+}
+
+/// 表示する色にします.
+fn color(rgb: Rgb) -> Color32 {
+    Color32::from_rgb(rgb.0, rgb.1, rgb.2)
+}
 
 /// 端末の文字の形.
 fn font() -> FontId {
@@ -62,6 +93,43 @@ pub fn is_x11(unix: bool, wayland_display: Option<&str>) -> bool {
     unix && wayland_display.is_none_or(str::is_empty)
 }
 
+/// 1 文字と, その下線と取り消し線を描きます.
+fn draw_cell(painter: &Painter, c: &Cell, rect: Rect) {
+    let fg = color(c.fg);
+    if !c.text.is_empty() {
+        let format = TextFormat {
+            font_id: font(),
+            color: fg,
+            italics: c.italic,
+            ..Default::default()
+        };
+        let galley = painter.layout_job(LayoutJob::single_section(c.text.clone(), format));
+        if c.bold {
+            let shifted = rect.min + Vec2::new(BOLD_OFFSET, 0.0);
+            painter.galley(shifted, galley.clone(), fg);
+        }
+        painter.galley(rect.min, galley, fg);
+    }
+    let line = |above_bottom: f32| {
+        painter.hline(
+            rect.x_range(),
+            rect.bottom() - above_bottom,
+            Stroke::new(1.0, fg),
+        );
+    };
+    match c.underline {
+        Underline::None => {}
+        Underline::Single => line(1.0),
+        Underline::Double => {
+            line(0.5);
+            line(2.5);
+        }
+    }
+    if c.strikeout {
+        line(rect.height() / 2.0);
+    }
+}
+
 /// 画面を描いて, IME にカーソルの位置を知らせます.
 ///
 /// # Arguments
@@ -77,37 +145,53 @@ pub fn draw(ui: &Ui, screen: &Screen, preedit: &str, x11: bool) {
         area.min + Vec2::new(col as f32 * cell.x, row as f32 * cell.y)
     };
     let painter = ui.painter();
-    painter.rect_filled(area, 0.0, BACKGROUND);
+    let background = color(screen.background);
+    let foreground = color(Theme::default().foreground);
+    painter.rect_filled(area, 0.0, background);
 
+    let rect = |c: &Cell| {
+        let width = if c.wide { cell.x * 2.0 } else { cell.x };
+        Rect::from_min_size(position(c.row, c.col), Vec2::new(width, cell.y))
+    };
+    // 隣の背景が文字を隠さないように, 背景を全て塗ってから, 文字を描く
+    for c in &screen.cells {
+        if let Some(bg) = c.bg {
+            painter.rect_filled(rect(c), 0.0, color(bg));
+        }
+    }
+    for span in &screen.selection {
+        let width = (span.end + 1 - span.start) as f32 * cell.x;
+        let selected =
+            Rect::from_min_size(position(span.row, span.start), Vec2::new(width, cell.y));
+        painter.rect_filled(selected, 0.0, SELECTION);
+    }
     // 文字は 1 つずつ桁の位置に置く (代わりのフォントの幅が違っても, 後ろがずれない)
     for c in &screen.cells {
-        painter.text(
-            position(c.row, c.col),
-            Align2::LEFT_TOP,
-            &c.text,
-            font(),
-            FOREGROUND,
-        );
+        draw_cell(painter, c, rect(c));
     }
 
     let cursor = position(screen.cursor.0, screen.cursor.1);
     let cursor_rect = Rect::from_min_size(cursor, cell);
     if !preedit.is_empty() {
-        let galley = painter.layout_no_wrap(preedit.to_string(), font(), FOREGROUND);
+        let galley = painter.layout_no_wrap(preedit.to_string(), font(), foreground);
         let rect = Rect::from_min_size(cursor, galley.size());
-        painter.rect_filled(rect, 0.0, BACKGROUND);
-        painter.galley(cursor, galley, FOREGROUND);
+        painter.rect_filled(rect, 0.0, background);
+        painter.galley(cursor, galley, foreground);
         painter.line_segment(
             [rect.left_bottom(), rect.right_bottom()],
-            Stroke::new(1.0, FOREGROUND),
+            Stroke::new(1.0, foreground),
         );
     } else if screen.cursor_visible {
         painter.rect_stroke(
             cursor_rect,
             0.0,
-            Stroke::new(1.0, FOREGROUND),
+            Stroke::new(1.0, foreground),
             StrokeKind::Inside,
         );
+    }
+
+    if let Some(bar) = scrollbar_rect(area, screen) {
+        painter.rect_filled(bar, 0.0, foreground.gamma_multiply(0.5));
     }
 
     ui.ctx().output_mut(|output| {

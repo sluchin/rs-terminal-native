@@ -1,5 +1,10 @@
-use eframe::egui::{Event, ImeEvent, Key, Modifiers};
+use eframe::egui::{
+    vec2, Event, ImeEvent, Key, Modifiers, MouseWheelSource, MouseWheelUnit, TouchPhase,
+};
 use rs_terminal_native::input::Input;
+use rs_terminal_native_core::terminal::{Modes, Scroll};
+
+const CELL_HEIGHT: f32 = 20.0;
 
 fn key(key: Key, modifiers: Modifiers) -> Event {
     Event::Key {
@@ -19,7 +24,13 @@ fn preedit(text: &str) -> Event {
 }
 
 fn send(events: &[Event]) -> String {
-    Input::default().translate(events, Modifiers::NONE, false)
+    translate(&mut Input::default(), events, Modifiers::NONE)
+}
+
+fn translate(input: &mut Input, events: &[Event], modifiers: Modifiers) -> String {
+    input
+        .translate(events, modifiers, Modes::default(), CELL_HEIGHT)
+        .data
 }
 
 #[test]
@@ -55,7 +66,7 @@ fn sends_every_named_key() {
 fn alt_sends_an_escape_prefix_once() {
     let events = [key(Key::F, Modifiers::ALT), Event::Text("f".to_string())];
     let mut input = Input::default();
-    assert_eq!(input.translate(&events, Modifiers::ALT, false), "\x1bf");
+    assert_eq!(translate(&mut input, &events, Modifiers::ALT), "\x1bf");
 }
 
 #[test]
@@ -63,7 +74,7 @@ fn sends_the_committed_text_only_once() {
     let mut input = Input::default();
     let none = Modifiers::NONE;
     assert_eq!(
-        input.translate(&[preedit("にほ"), key(Key::Enter, none)], none, false),
+        translate(&mut input, &[preedit("にほ"), key(Key::Enter, none)], none),
         ""
     );
     assert_eq!(input.preedit, "にほ");
@@ -72,6 +83,98 @@ fn sends_the_committed_text_only_once() {
         Event::Ime(ImeEvent::Commit("日本".to_string())),
         preedit(""),
     ];
-    assert_eq!(input.translate(&commit, none, false), "日本");
+    assert_eq!(translate(&mut input, &commit, none), "日本");
     assert_eq!(input.preedit, "");
+}
+
+fn wheel(unit: MouseWheelUnit, y: f32) -> Event {
+    Event::MouseWheel {
+        unit,
+        delta: vec2(0.0, y),
+        phase: TouchPhase::Move,
+        modifiers: Modifiers::NONE,
+        source: MouseWheelSource::Wheel,
+    }
+}
+
+fn scrolls(input: &mut Input, events: &[Event], modes: Modes) -> Vec<Scroll> {
+    input
+        .translate(events, Modifiers::NONE, modes, CELL_HEIGHT)
+        .scrolls
+}
+
+#[test]
+fn scrolls_with_the_wheel_and_shift_page_keys() {
+    let mut input = Input::default();
+    let modes = Modes::default();
+    let events = [
+        wheel(MouseWheelUnit::Line, 1.0),
+        key(Key::PageUp, Modifiers::SHIFT),
+        key(Key::PageDown, Modifiers::SHIFT),
+    ];
+    assert_eq!(
+        scrolls(&mut input, &events, modes),
+        [Scroll::Lines(3), Scroll::PageUp, Scroll::PageDown]
+    );
+    // 点の移動量は, 1 行に満たない分を次に持ち越す
+    let half = [wheel(MouseWheelUnit::Point, -10.0)];
+    assert_eq!(scrolls(&mut input, &half, modes), []);
+    assert_eq!(scrolls(&mut input, &half, modes), [Scroll::Lines(-1)]);
+}
+
+#[test]
+fn returns_to_the_bottom_on_input() {
+    let mut input = Input::default();
+    let modes = Modes::default();
+    let text = [Event::Text("a".to_string())];
+    assert_eq!(scrolls(&mut input, &text, modes), [Scroll::Bottom]);
+    assert_eq!(
+        scrolls(&mut input, &[preedit("に")], modes),
+        [Scroll::Bottom]
+    );
+}
+
+#[test]
+fn sends_keys_to_the_alternate_screen() {
+    let mut modes = Modes {
+        app_cursor: true,
+        alt_screen: true,
+        alt_scroll: true,
+        bracketed_paste: false,
+    };
+    let events = [
+        wheel(MouseWheelUnit::Line, 1.0),
+        wheel(MouseWheelUnit::Line, -1.0),
+        key(Key::PageUp, Modifiers::SHIFT),
+    ];
+    let actions = Input::default().translate(&events, Modifiers::NONE, modes, CELL_HEIGHT);
+    let expected = "\x1bOA".repeat(3) + &"\x1bOB".repeat(3) + "\x1b[5;2~";
+    assert_eq!(actions.data, expected);
+    modes.alt_scroll = false;
+    let wheel = [wheel(MouseWheelUnit::Line, 1.0)];
+    let actions = Input::default().translate(&wheel, Modifiers::NONE, modes, CELL_HEIGHT);
+    assert_eq!(actions, Default::default());
+}
+
+#[test]
+fn copies_and_pastes() {
+    let shift = Modifiers {
+        shift: true,
+        ..Modifiers::COMMAND
+    };
+    let modes = Modes {
+        bracketed_paste: true,
+        ..Default::default()
+    };
+    let mut input = Input::default();
+    let events = [key(Key::C, shift), key(Key::V, shift)];
+    let actions = input.translate(&events, shift, modes, CELL_HEIGHT);
+    assert!(actions.copy && actions.paste);
+    assert_eq!(actions.data, "");
+    let events = [Event::MiddleClickPaste {
+        pos: Default::default(),
+        text: "x".to_string(),
+    }];
+    let actions = input.translate(&events, Modifiers::NONE, modes, CELL_HEIGHT);
+    assert_eq!(actions.data, "\x1b[200~x\x1b[201~");
 }

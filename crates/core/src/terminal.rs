@@ -3,10 +3,15 @@
 use std::sync::mpsc::{channel, Receiver, Sender};
 
 use alacritty_terminal::event::{Event, EventListener};
-use alacritty_terminal::grid::Dimensions;
-use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::grid::{Dimensions, Scroll as GridScroll};
+use alacritty_terminal::index::{Column, Line, Point, Side};
+use alacritty_terminal::selection::{Selection, SelectionType};
+use alacritty_terminal::term::cell::{self, Flags};
+use alacritty_terminal::term::color::Colors;
 use alacritty_terminal::term::{Config, Term, TermMode};
-use alacritty_terminal::vte::ansi::Processor;
+use alacritty_terminal::vte::ansi::{Color, NamedColor, Processor};
+
+use crate::colors::{dim, resolve, Rgb, Theme};
 
 /// 端末の大きさ (文字の数).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,6 +36,68 @@ impl Dimensions for Size {
     }
 }
 
+/// 表示する位置の移動.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scroll {
+    /// 行の数だけ移動する. 正の数は, 過去の方へ.
+    Lines(i32),
+    /// 1 画面分, 過去の方へ.
+    PageUp,
+    /// 1 画面分, 新しい方へ.
+    PageDown,
+    /// 最新の行へ.
+    Bottom,
+}
+
+/// ダブルクリックで単語を選ぶときの区切り (xterm.js の既定と同じ).
+const WORD_SEPARATORS: &str = " ()[]{}',\"`\t";
+
+/// 画面の上の位置.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Position {
+    /// 表示している行 (0 から).
+    pub row: usize,
+    /// 桁 (0 から).
+    pub col: usize,
+    /// 文字の右半分かどうか.
+    pub right: bool,
+}
+
+/// 選ぶ単位.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unit {
+    /// 文字.
+    Char,
+    /// 単語.
+    Word,
+    /// 行.
+    Line,
+}
+
+/// 選んでいる範囲のうち, 1 行分.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Span {
+    /// 表示している行.
+    pub row: usize,
+    /// 始めの桁.
+    pub start: usize,
+    /// 終わりの桁 (この桁も含む).
+    pub end: usize,
+}
+
+/// 入力の変換に使う, 端末の状態.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Modes {
+    /// アプリケーションカーソルモード (矢印キーを, その形で送る).
+    pub app_cursor: bool,
+    /// 別の画面 (`vim`, `less` など) を表示している. 履歴は無い.
+    pub alt_screen: bool,
+    /// 別の画面では, ホイールの操作を矢印キーにして送る.
+    pub alt_scroll: bool,
+    /// 貼り付けた文字列を, 目印で挟んで送る (bracketed paste).
+    pub bracketed_paste: bool,
+}
+
 /// 画面の 1 文字.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cell {
@@ -42,17 +109,51 @@ pub struct Cell {
     pub text: String,
     /// 2 桁を使う文字かどうか.
     pub wide: bool,
+    /// 文字の色.
+    pub fg: Rgb,
+    /// 背景の色. 画面の背景と同じでよければ [`None`].
+    pub bg: Option<Rgb>,
+    /// 太字.
+    pub bold: bool,
+    /// 斜体.
+    pub italic: bool,
+    /// 下線.
+    pub underline: Underline,
+    /// 取り消し線.
+    pub strikeout: bool,
+}
+
+/// 下線の種類.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Underline {
+    /// 無し.
+    #[default]
+    None,
+    /// 1 本 (波線, 点線, 破線も, 1 本の線で表示する).
+    Single,
+    /// 2 本.
+    Double,
 }
 
 /// 画面に表示する内容.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Screen {
-    /// 空白でない文字.
+    /// 背景の色.
+    pub background: Rgb,
+    /// 表示するものがある文字 (空白でも, 背景の色や線があれば含む).
     pub cells: Vec<Cell>,
     /// カーソルの位置 (行, 桁).
     pub cursor: (usize, usize),
     /// カーソルを表示するかどうか.
     pub cursor_visible: bool,
+    /// 表示している行数.
+    pub rows: usize,
+    /// 履歴の行数.
+    pub history: usize,
+    /// 最新の行から, さかのぼっている行数.
+    pub offset: usize,
+    /// 選んでいる範囲 (行ごと).
+    pub selection: Vec<Span>,
 }
 
 /// 端末から届く出来事を, 後で取り出せるように送るもの.
@@ -77,8 +178,12 @@ impl Terminal {
     /// 指定した大きさの, 空の端末を作ります.
     pub fn new(size: Size) -> Self {
         let (sender, events) = channel();
+        let config = Config {
+            semantic_escape_chars: WORD_SEPARATORS.to_string(),
+            ..Config::default()
+        };
         Self {
-            term: Term::new(Config::default(), &size, Listener(sender)),
+            term: Term::new(config, &size, Listener(sender)),
             parser: Processor::new(),
             events,
             title: None,
@@ -114,16 +219,106 @@ impl Terminal {
         self.title.as_deref()
     }
 
-    /// 矢印キーを, アプリケーションカーソルモードの形で送るかどうか.
-    pub fn app_cursor(&self) -> bool {
-        self.term.mode().contains(TermMode::APP_CURSOR)
+    /// 入力の変換に使う状態.
+    pub fn modes(&self) -> Modes {
+        let mode = self.term.mode();
+        Modes {
+            app_cursor: mode.contains(TermMode::APP_CURSOR),
+            alt_screen: mode.contains(TermMode::ALT_SCREEN),
+            alt_scroll: mode.contains(TermMode::ALTERNATE_SCROLL),
+            bracketed_paste: mode.contains(TermMode::BRACKETED_PASTE),
+        }
+    }
+
+    /// 表示する位置を移動します. さかのぼっている間に出力があっても, 表示する行は変わりません.
+    pub fn scroll(&mut self, scroll: Scroll) {
+        self.term.scroll_display(match scroll {
+            Scroll::Lines(lines) => GridScroll::Delta(lines),
+            Scroll::PageUp => GridScroll::PageUp,
+            Scroll::PageDown => GridScroll::PageDown,
+            Scroll::Bottom => GridScroll::Bottom,
+        });
+    }
+
+    /// 画面の位置を, 履歴も含めた位置にします.
+    fn point(&self, position: Position) -> (Point, Side) {
+        let offset = self.term.grid().display_offset();
+        let line = position.row as i32 - offset as i32;
+        let side = if position.right {
+            Side::Right
+        } else {
+            Side::Left
+        };
+        (Point::new(Line(line), Column(position.col)), side)
+    }
+
+    /// 文字を選び始めます. 選んでいた範囲は, 解除します.
+    pub fn start_selection(&mut self, position: Position, unit: Unit) {
+        let (point, side) = self.point(position);
+        let kind = match unit {
+            Unit::Char => SelectionType::Simple,
+            Unit::Word => SelectionType::Semantic,
+            Unit::Line => SelectionType::Lines,
+        };
+        self.term.selection = Some(Selection::new(kind, point, side));
+    }
+
+    /// 選ぶ範囲を, 指定した位置まで広げます. 選び始めていなければ, 何もしません.
+    pub fn extend_selection(&mut self, position: Position) {
+        let (point, side) = self.point(position);
+        if let Some(selection) = self.term.selection.as_mut() {
+            selection.update(point, side);
+        }
+    }
+
+    /// 選択を解除します.
+    pub fn clear_selection(&mut self) {
+        self.term.selection = None;
+    }
+
+    /// 選んでいる文字列. 何も選んでいなければ [`None`].
+    pub fn selected_text(&self) -> Option<String> {
+        self.term
+            .selection_to_string()
+            .filter(|text| !text.is_empty())
     }
 
     /// 画面に表示する内容を返します.
-    pub fn screen(&self) -> Screen {
+    ///
+    /// # Arguments
+    ///
+    /// * `theme` - 指定の無い文字と背景の色.
+    pub fn screen(&self, theme: Theme) -> Screen {
         let content = self.term.renderable_content();
         let offset = content.display_offset as i32;
         let cursor = content.cursor.point;
+        let cursor_row = (cursor.line.0 + offset).max(0) as usize;
+        let rows = self.term.screen_lines();
+        let history = self.term.grid().history_size();
+        let display_offset = content.display_offset;
+        let last_column = self.term.columns() - 1;
+        let selection = content.selection.map_or_else(Vec::new, |range| {
+            (0..rows)
+                .filter_map(|row| {
+                    let line = Line(row as i32 - offset);
+                    (range.start.line..=range.end.line)
+                        .contains(&line)
+                        .then(|| Span {
+                            row,
+                            start: if line == range.start.line {
+                                range.start.column.0
+                            } else {
+                                0
+                            },
+                            end: if line == range.end.line {
+                                range.end.column.0
+                            } else {
+                                last_column
+                            },
+                        })
+                })
+                .collect()
+        });
         let cells = content
             .display_iter
             .filter(|cell| {
@@ -131,22 +326,77 @@ impl Terminal {
                     .flags
                     .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
             })
-            .filter(|cell| cell.c != ' ' && cell.c != '\t')
-            .map(|cell| {
-                let mut text = String::from(cell.c);
-                text.extend(cell.zerowidth().into_iter().flatten());
-                Cell {
-                    row: (cell.point.line.0 + offset).max(0) as usize,
-                    col: cell.point.column.0,
-                    text,
-                    wide: cell.flags.contains(Flags::WIDE_CHAR),
-                }
+            .filter_map(|cell| {
+                let row = (cell.point.line.0 + offset).max(0) as usize;
+                styled(cell.cell, row, cell.point.column.0, content.colors, theme)
             })
             .collect();
         Screen {
+            background: resolve(
+                Color::Named(NamedColor::Background),
+                false,
+                content.colors,
+                theme,
+            ),
             cells,
-            cursor: ((cursor.line.0 + offset).max(0) as usize, cursor.column.0),
-            cursor_visible: content.mode.contains(TermMode::SHOW_CURSOR),
+            cursor: (cursor_row, cursor.column.0),
+            // さかのぼって, 画面の下に外れたカーソルは, 表示しない
+            cursor_visible: content.mode.contains(TermMode::SHOW_CURSOR) && cursor_row < rows,
+            rows,
+            history,
+            offset: display_offset,
+            selection,
         }
     }
+}
+
+/// 端末の 1 文字を, 表示する形にします. 表示するものが無ければ [`None`].
+fn styled(
+    cell: &cell::Cell,
+    row: usize,
+    col: usize,
+    colors: &Colors,
+    theme: Theme,
+) -> Option<Cell> {
+    let flags = cell.flags;
+    let bold = flags.contains(Flags::BOLD);
+    let mut fg = resolve(cell.fg, bold, colors, theme);
+    let mut bg = resolve(cell.bg, false, colors, theme);
+    if flags.contains(Flags::DIM) {
+        fg = dim(fg);
+    }
+    if flags.contains(Flags::INVERSE) {
+        std::mem::swap(&mut fg, &mut bg);
+    }
+    let background = resolve(Color::Named(NamedColor::Background), false, colors, theme);
+    let bg = (bg != background).then_some(bg);
+    let underline = if flags.contains(Flags::DOUBLE_UNDERLINE) {
+        Underline::Double
+    } else if flags.intersects(Flags::ALL_UNDERLINES) {
+        Underline::Single
+    } else {
+        Underline::None
+    };
+    let strikeout = flags.contains(Flags::STRIKEOUT);
+    let blank = cell.c == ' ' || cell.c == '\t' || flags.contains(Flags::HIDDEN);
+    if blank && bg.is_none() && underline == Underline::None && !strikeout {
+        return None;
+    }
+    let mut text = String::new();
+    if !blank {
+        text.push(cell.c);
+        text.extend(cell.zerowidth().into_iter().flatten());
+    }
+    Some(Cell {
+        row,
+        col,
+        text,
+        wide: flags.contains(Flags::WIDE_CHAR),
+        fg,
+        bg,
+        bold,
+        italic: flags.contains(Flags::ITALIC),
+        underline,
+        strikeout,
+    })
 }
