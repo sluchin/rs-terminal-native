@@ -1,5 +1,7 @@
 use eframe::egui::{self, pos2, vec2, Rect};
-use rs_terminal_native::view::{cell_size, draw, grid_size, ime_rect, is_x11, scrollbar_rect};
+use rs_terminal_native::view::{
+    cell_size, draw, grid_size, ime_rect, is_x11, scrollbar_rect, Focus,
+};
 use rs_terminal_native_core::colors::Theme;
 use rs_terminal_native_core::terminal::{Screen, Size, Terminal};
 
@@ -33,7 +35,21 @@ fn draws_the_screen_and_asks_for_the_ime() {
     for preedit in ["", "にほ"] {
         let mut output = context.run_ui(egui::RawInput::default(), |ui| {
             assert!(cell_size(ui).x > 0.0);
-            draw(ui, &screen, preedit, false);
+            let area = ui.max_rect();
+            // 選んでいない画面は, カーソルを薄くして, IME に知らせない
+            let other = Focus {
+                active: false,
+                ime: false,
+                x11: false,
+            };
+            draw(ui, area, &screen, preedit, other);
+            assert!(ui.ctx().output(|o| o.ime.is_none()));
+            let focus = Focus {
+                active: true,
+                ime: true,
+                x11: false,
+            };
+            draw(ui, area, &screen, preedit, focus);
         });
         assert!(output.platform_output.ime.is_some());
         assert!(!output.shapes.is_empty());
@@ -61,7 +77,12 @@ fn shows_the_position_only_while_scrolled_back() {
     assert_eq!(scrollbar_rect(area, &screen).unwrap().height(), 12.0);
     let context = egui::Context::default();
     let mut output = context.run_ui(egui::RawInput::default(), |ui| {
-        draw(ui, &screen, "", false);
+        let focus = Focus {
+            active: true,
+            ime: true,
+            x11: false,
+        };
+        draw(ui, ui.max_rect(), &screen, "", focus);
     });
     output.textures_delta.clear();
 }

@@ -2,6 +2,7 @@
 
 use eframe::egui::{Event, ImeEvent, Key as EguiKey, Modifiers, MouseWheelUnit};
 use rs_terminal_native_core::keys::{encode, Key, Mods};
+use rs_terminal_native_core::layout::{Command, Direction};
 use rs_terminal_native_core::paste;
 use rs_terminal_native_core::terminal::{Modes, Scroll};
 
@@ -18,7 +19,7 @@ pub struct Input {
 }
 
 /// 画面の出来事から決まる操作.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq)]
 pub struct Actions {
     /// 端末へ送る文字列.
     pub data: String,
@@ -30,6 +31,8 @@ pub struct Actions {
     pub paste: bool,
     /// プログラムへ通知する, ホイールの目盛りの数 (正の数は上).
     pub wheel: i32,
+    /// タブと画面を変える操作 (順に行う).
+    pub commands: Vec<Command>,
 }
 
 impl Input {
@@ -70,6 +73,14 @@ impl Input {
                 Event::MiddleClickPaste { .. } if reports => {}
                 Event::Paste(text) | Event::MiddleClickPaste { text, .. } => {
                     out.push_str(&paste::encode(text, modes.bracketed_paste));
+                }
+                Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } if shortcut(*key, *modifiers).is_some() => {
+                    actions.commands.extend(shortcut(*key, *modifiers));
                 }
                 // rs-terminal と同じく, Ctrl (macOS は Cmd) と Shift を押して, コピーと貼り付けをする
                 Event::Key {
@@ -158,6 +169,24 @@ impl Input {
         self.wheel -= lines;
         lines as i32
     }
+}
+
+/// タブと画面を操作するキー (rs-terminal の既定の割り当て).
+fn shortcut(key: EguiKey, modifiers: Modifiers) -> Option<Command> {
+    if !modifiers.command || modifiers.alt {
+        return None;
+    }
+    Some(match (key, modifiers.shift) {
+        (EguiKey::T, true) => Command::NewTab,
+        (EguiKey::W, true) => Command::CloseActivePane,
+        (EguiKey::E, true) => Command::Split(Direction::Row),
+        (EguiKey::O, true) => Command::Split(Direction::Column),
+        (EguiKey::PageDown, false) => Command::Cycle(1),
+        (EguiKey::PageUp, false) => Command::Cycle(-1),
+        (EguiKey::PageDown, true) => Command::MoveActive(1),
+        (EguiKey::PageUp, true) => Command::MoveActive(-1),
+        _ => return None,
+    })
 }
 
 /// `egui` のキーを, 端末のキーにします.

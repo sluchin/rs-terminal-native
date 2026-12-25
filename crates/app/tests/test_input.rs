@@ -2,6 +2,7 @@ use eframe::egui::{
     vec2, Event, ImeEvent, Key, Modifiers, MouseWheelSource, MouseWheelUnit, TouchPhase,
 };
 use rs_terminal_native::input::Input;
+use rs_terminal_native_core::layout::{Command, Direction};
 use rs_terminal_native_core::mouse_report::Tracking;
 use rs_terminal_native_core::terminal::{Modes, Scroll};
 
@@ -200,4 +201,43 @@ fn counts_the_wheel_for_the_program() {
     // Shift を押すと, 通知しない
     let actions = Input::default().translate(&events, Modifiers::SHIFT, modes, CELL_HEIGHT);
     assert_eq!((actions.wheel, actions.data.as_str()), (0, "x"));
+}
+
+#[test]
+fn operates_tabs_and_panes_with_shortcuts() {
+    let command = Modifiers::COMMAND;
+    let shift = Modifiers {
+        shift: true,
+        ..Modifiers::COMMAND
+    };
+    let events = [
+        key(Key::T, shift),
+        key(Key::W, shift),
+        key(Key::E, shift),
+        key(Key::O, shift),
+        key(Key::PageDown, command),
+        key(Key::PageUp, command),
+        key(Key::PageDown, shift),
+        key(Key::PageUp, shift),
+    ];
+    let actions = Input::default().translate(&events, shift, Modes::default(), CELL_HEIGHT);
+    assert_eq!(
+        actions.commands,
+        [
+            Command::NewTab,
+            Command::CloseActivePane,
+            Command::Split(Direction::Row),
+            Command::Split(Direction::Column),
+            Command::Cycle(1),
+            Command::Cycle(-1),
+            Command::MoveActive(1),
+            Command::MoveActive(-1),
+        ]
+    );
+    assert_eq!(actions.data, "");
+    // Alt を足したキーと, 割り当てのないキーは, 端末のキーのまま
+    let alt = Modifiers { alt: true, ..shift };
+    let events = [key(Key::T, alt), key(Key::A, command)];
+    let actions = Input::default().translate(&events, command, Modes::default(), CELL_HEIGHT);
+    assert!(actions.commands.is_empty());
 }
