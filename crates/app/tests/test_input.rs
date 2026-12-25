@@ -2,6 +2,7 @@ use eframe::egui::{
     vec2, Event, ImeEvent, Key, Modifiers, MouseWheelSource, MouseWheelUnit, TouchPhase,
 };
 use rs_terminal_native::input::Input;
+use rs_terminal_native_core::mouse_report::Tracking;
 use rs_terminal_native_core::terminal::{Modes, Scroll};
 
 const CELL_HEIGHT: f32 = 20.0;
@@ -141,6 +142,7 @@ fn sends_keys_to_the_alternate_screen() {
         alt_screen: true,
         alt_scroll: true,
         bracketed_paste: false,
+        ..Default::default()
     };
     let events = [
         wheel(MouseWheelUnit::Line, 1.0),
@@ -177,4 +179,25 @@ fn copies_and_pastes() {
     }];
     let actions = input.translate(&events, Modifiers::NONE, modes, CELL_HEIGHT);
     assert_eq!(actions.data, "\x1b[200~x\x1b[201~");
+}
+
+#[test]
+fn counts_the_wheel_for_the_program() {
+    let modes = Modes {
+        mouse: Some(Tracking::Click),
+        ..Default::default()
+    };
+    let events = [
+        wheel(MouseWheelUnit::Line, 1.0),
+        Event::MiddleClickPaste {
+            pos: Default::default(),
+            text: "x".to_string(),
+        },
+    ];
+    let actions = Input::default().translate(&events, Modifiers::NONE, modes, CELL_HEIGHT);
+    assert_eq!((actions.wheel, actions.data.as_str()), (1, ""));
+    assert!(actions.scrolls.is_empty());
+    // Shift を押すと, 通知しない
+    let actions = Input::default().translate(&events, Modifiers::SHIFT, modes, CELL_HEIGHT);
+    assert_eq!((actions.wheel, actions.data.as_str()), (0, "x"));
 }

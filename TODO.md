@@ -79,7 +79,7 @@ rs-terminal-native/
 - [x] ウィンドウの大きさに合わせた、端末と PTY の大きさの変更
 - [x] スクロールバック (10,000 行。ホイールと Shift+PageUp / PageDown。位置を示す帯のドラッグは未対応)
 - [x] マウスでの選択、コピー、貼り付け (bracketed paste)。クリップボードは `egui` の機能 (中で `arboard` を使う) を使う。右クリックのメニューは段階 2
-- [ ] マウスの通知 (`vim`、`less` など)
+- [x] マウスの通知 (`vim`、`less` など)。要求されている間も、Shift を押すと選択とスクロールになる。元の形式 (SGR と UTF-8 以外) は 95 桁、95 行まで
 - [x] シェルが終了したら画面を閉じる
 
 ## 実機で試すこと
@@ -94,6 +94,7 @@ rs-terminal-native/
 - [ ] ドラッグ、ダブルクリック (単語)、トリプルクリック (行)、Shift+クリックで選べる。画面の外へのドラッグでスクロールする。
 - [ ] Ctrl+Shift+C / V (macOS は Cmd+Shift+C / V) で、他のアプリとコピーと貼り付けができる (X11、Wayland、Windows、macOS)。
 - [ ] Linux で、選んだ文字を中クリックで貼り付けられる (X11、Wayland)。
+- [ ] `vim` (`set mouse=a`)、`htop`、`tmux` で、クリック、ドラッグ、ホイールが効く。Shift を押すと文字を選べる。
 - [ ] 複数行の貼り付けが、`bash` と `vim` で勝手に実行や字下げをされない (bracketed paste)。
 
 ## 段階 2: タブと分割

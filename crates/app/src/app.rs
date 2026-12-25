@@ -63,13 +63,20 @@ impl App {
 }
 
 impl App {
-    /// 文字を選ぶ操作を行います.
-    fn select(&mut self, context: &egui::Context, action: Action) {
+    /// マウスによる操作を行います.
+    fn act(&mut self, context: &egui::Context, action: Action) {
+        if let Action::Report(data) = &action {
+            self.session.terminal().clear_selection();
+            report(self.session.write(data));
+            return;
+        }
         let mut terminal = self.session.terminal();
         match action {
             Action::Start(position, unit) => terminal.start_selection(position, unit),
             Action::Extend(position) => terminal.extend_selection(position),
             Action::Scroll(scroll) => terminal.scroll(scroll),
+            // 上で処理した
+            Action::Report(_) => {}
             Action::Finish => {
                 // X11 と Wayland では, 中クリックで貼り付けられるようになる
                 if let Some(text) = terminal.selected_text() {
@@ -114,8 +121,12 @@ impl eframe::App for App {
             size,
         };
         let time = ui.input(|i| i.time);
-        for action in self.mouse.translate(&events, time, grid) {
-            self.select(ui.ctx(), action);
+        for action in self.mouse.translate(&events, time, grid, modifiers, modes) {
+            self.act(ui.ctx(), action);
+        }
+        if actions.wheel != 0 {
+            let report_data = self.mouse.wheel(actions.wheel, grid, modifiers, modes);
+            report(self.session.write(&report_data));
         }
         if self.mouse.dragging() {
             // マウスを動かさなくても, 画面の外へのドラッグで移動を続ける

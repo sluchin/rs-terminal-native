@@ -1,5 +1,6 @@
 use alacritty_terminal::grid::Dimensions;
 use rs_terminal_native_core::colors::{Rgb, Theme};
+use rs_terminal_native_core::mouse_report::{Format, Tracking};
 use rs_terminal_native_core::terminal::{
     Cell, Modes, Position, Scroll, Size, Span, Terminal, Underline, Unit,
 };
@@ -177,6 +178,8 @@ fn reports_the_alternate_screen() {
         alt_screen: false,
         alt_scroll: true,
         bracketed_paste: false,
+        mouse: None,
+        mouse_format: Format::Normal,
     };
     assert_eq!(terminal.modes(), normal);
     terminal.advance(b"\x1b[?1049h\x1b[?1007l");
@@ -226,4 +229,28 @@ fn selects_in_the_history() {
     assert_eq!(terminal.selected_text().as_deref(), Some("one"));
     terminal.scroll(Scroll::Bottom);
     assert!(terminal.screen(Theme::default()).selection.is_empty());
+}
+
+#[test]
+fn reports_the_requested_mouse_events() {
+    let mut terminal = Terminal::new(SIZE);
+    let cases = [
+        ("\x1b[?1000h", Some(Tracking::Click), Format::Normal),
+        ("\x1b[?1002h\x1b[?1005h", Some(Tracking::Drag), Format::Utf8),
+        (
+            "\x1b[?1003h\x1b[?1006h",
+            Some(Tracking::Motion),
+            Format::Sgr,
+        ),
+        ("\x1b[?1003l", None, Format::Sgr),
+    ];
+    for (output, mouse, format) in cases {
+        terminal.advance(output.as_bytes());
+        let modes = terminal.modes();
+        assert_eq!(
+            (modes.mouse, modes.mouse_format),
+            (mouse, format),
+            "{output:?}"
+        );
+    }
 }
