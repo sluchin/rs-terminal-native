@@ -3,8 +3,8 @@
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    self, pos2, Event, Key, Modifiers, OutputCommand, PointerButton, RawInput, ViewportCommand,
-    ViewportId,
+    self, pos2, vec2, Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, OutputCommand,
+    PointerButton, RawInput, TouchPhase, ViewportCommand, ViewportId,
 };
 use eframe::App as _;
 use rs_pty::shell::Shell;
@@ -201,4 +201,29 @@ fn scrolls_while_dragging_above_the_window() {
     frames_until(&context, &mut app, |app, _| {
         app.session().terminal().screen(Theme::default()).offset > 0
     });
+}
+
+#[test]
+fn reports_the_mouse_to_the_program() {
+    let context = egui::Context::default();
+    // クリックとホイールの通知を要求して, 届いたバイト数を数える
+    let script = "stty raw -echo; printf '\\033[?1000h\\033[?1006hready'; \
+                  n=$(head -c 28 | wc -c); printf len=$n; read line";
+    let mut app = App::new(context.clone(), &sh(script), false).unwrap();
+    frames_until(&context, &mut app, |app, _| text(app).contains("ready"));
+    let button = |pressed| Event::PointerButton {
+        pos: pos2(1.0, 2.0),
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let wheel = Event::MouseWheel {
+        unit: MouseWheelUnit::Line,
+        delta: vec2(0.0, 1.0),
+        phase: TouchPhase::Move,
+        modifiers: Modifiers::NONE,
+        source: MouseWheelSource::Wheel,
+    };
+    frame(&context, &mut app, vec![button(true), button(false), wheel]);
+    frames_until(&context, &mut app, |app, _| text(app).contains("len=28"));
 }

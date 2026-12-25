@@ -1,7 +1,11 @@
-//! マウスの操作を, 文字を選ぶ操作にします.
+//! マウスの操作を, 文字を選ぶ操作か, プログラムへの通知にします.
+//!
+//! プログラムがマウスの操作を要求している間は, 通知する. Shift を押すと, 文字を選ぶ.
 
-use eframe::egui::{Event, PointerButton, Pos2, Rect, Vec2};
-use rs_terminal_native_core::terminal::{Position, Scroll, Size, Unit};
+use eframe::egui::{Event, Modifiers, PointerButton, Pos2, Rect, Vec2};
+use rs_terminal_native_core::keys::Mods;
+use rs_terminal_native_core::mouse_report::{encode, Button, Kind, Tracking};
+use rs_terminal_native_core::terminal::{Modes, Position, Scroll, Size, Unit};
 
 /// 続けたクリックとみなす時間 (秒).
 const MULTI_CLICK_TIME: f64 = 0.4;
@@ -34,8 +38,8 @@ impl Grid {
     }
 }
 
-/// 文字を選ぶ操作 (順に行う).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// マウスによる操作 (順に行う).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     /// 選び始める.
     Start(Position, Unit),
@@ -45,6 +49,8 @@ pub enum Action {
     Scroll(Scroll),
     /// 選び終わった.
     Finish,
+    /// プログラムへ送る.
+    Report(String),
 }
 
 /// マウスの状態.
@@ -56,6 +62,12 @@ pub struct Mouse {
     click: Option<(f64, usize, usize, u8)>,
     /// 画面の外へのドラッグで, 最後に移動した時刻.
     scrolled: f64,
+    /// プログラムへ通知した, 押したままのボタン.
+    held: Option<(PointerButton, Button)>,
+    /// マウスの位置.
+    pointer: Pos2,
+    /// 直前に通知した移動先 (行, 桁).
+    moved: Option<(usize, usize)>,
 }
 
 impl Mouse {
@@ -71,9 +83,21 @@ impl Mouse {
     /// * `events` - 画面の出来事.
     /// * `time` - 現在の時刻 (秒).
     /// * `grid` - 端末を表示している場所.
-    pub fn translate(&mut self, events: &[Event], time: f64, grid: Grid) -> Vec<Action> {
+    /// * `modifiers` - 押している修飾キー.
+    /// * `modes` - 端末の状態.
+    pub fn translate(
+        &mut self,
+        events: &[Event],
+        time: f64,
+        grid: Grid,
+        modifiers: Modifiers,
+        modes: Modes,
+    ) -> Vec<Action> {
         let mut actions = Vec::new();
         for event in events {
+            if self.report(event, grid, modifiers, modes, &mut actions) {
+                continue;
+            }
             match event {
                 Event::PointerButton {
                     pos,
@@ -125,6 +149,112 @@ impl Mouse {
         actions
     }
 
+    /// プログラムへ通知する出来事を処理します. 処理したら `true`.
+    fn report(
+        &mut self,
+        event: &Event,
+        grid: Grid,
+        modifiers: Modifiers,
+        modes: Modes,
+        actions: &mut Vec<Action>,
+    ) -> bool {
+        let wanted = modes.mouse.is_some() && !modifiers.shift;
+        let (kind, button, pos) = match event {
+            Event::PointerButton {
+                pos,
+                button,
+                pressed: true,
+                ..
+            } => {
+                self.pointer = *pos;
+                let Some(code) = report_button(*button) else {
+                    return false;
+                };
+                if !wanted || !grid.area.contains(*pos) {
+                    return false;
+                }
+                self.held = Some((*button, code));
+                (Kind::Press, code, *pos)
+            }
+            Event::PointerButton {
+                pos,
+                button,
+                pressed: false,
+                ..
+            } => {
+                let Some((_, code)) = self.held.filter(|(held, _)| held == button) else {
+                    return false;
+                };
+                self.held = None;
+                (Kind::Release, code, *pos)
+            }
+            Event::PointerMoved(pos) => {
+                self.pointer = *pos;
+                let code = self.held.map_or(Button::None, |(_, code)| code);
+                let follows = match modes.mouse {
+                    Some(Tracking::Motion) => {
+                        self.held.is_some()
+                            || (wanted && !self.dragging() && grid.area.contains(*pos))
+                    }
+                    Some(Tracking::Drag) => self.held.is_some(),
+                    Some(Tracking::Click) | None => false,
+                };
+                let position = grid.position(*pos);
+                if !follows || self.moved == Some((position.row, position.col)) {
+                    // ボタンを押している間の移動は, 文字を選ぶ操作にしない
+                    return self.held.is_some();
+                }
+                (Kind::Motion, code, *pos)
+            }
+            _ => return false,
+        };
+        let position = grid.position(pos);
+        self.moved = Some((position.row, position.col));
+        // 押している間に, プログラムが要求をやめたら, 何も送らない
+        if modes.mouse.is_some() {
+            actions.extend(
+                encode(
+                    kind,
+                    button,
+                    position.row,
+                    position.col,
+                    mods(modifiers),
+                    modes.mouse_format,
+                )
+                .map(Action::Report),
+            );
+        }
+        true
+    }
+
+    /// ホイールの操作を, プログラムへ送る文字列にします.
+    ///
+    /// # Arguments
+    ///
+    /// * `notches` - ホイールの目盛りの数 (正の数は上).
+    /// * `grid` - 端末を表示している場所.
+    /// * `modifiers` - 押している修飾キー.
+    /// * `modes` - 端末の状態.
+    pub fn wheel(&self, notches: i32, grid: Grid, modifiers: Modifiers, modes: Modes) -> String {
+        let button = if notches > 0 {
+            Button::WheelUp
+        } else {
+            Button::WheelDown
+        };
+        let position = grid.position(self.pointer);
+        encode(
+            Kind::Press,
+            button,
+            position.row,
+            position.col,
+            mods(modifiers),
+            modes.mouse_format,
+        )
+        .map_or_else(String::new, |text| {
+            text.repeat(notches.unsigned_abs() as usize)
+        })
+    }
+
     /// クリックした回数から, 選ぶ単位を決めます (1 回は文字, 2 回は単語, 3 回は行).
     fn unit(&mut self, position: Position, time: f64) -> Unit {
         let (row, col) = (position.row, position.col);
@@ -140,5 +270,24 @@ impl Mouse {
             2 => Unit::Word,
             _ => Unit::Line,
         }
+    }
+}
+
+/// プログラムへ通知するボタン.
+fn report_button(button: PointerButton) -> Option<Button> {
+    match button {
+        PointerButton::Primary => Some(Button::Left),
+        PointerButton::Middle => Some(Button::Middle),
+        PointerButton::Secondary => Some(Button::Right),
+        PointerButton::Extra1 | PointerButton::Extra2 => None,
+    }
+}
+
+/// 通知する修飾キー.
+fn mods(modifiers: Modifiers) -> Mods {
+    Mods {
+        ctrl: modifiers.ctrl,
+        alt: modifiers.alt,
+        shift: modifiers.shift,
     }
 }

@@ -12,6 +12,7 @@ use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::vte::ansi::{Color, NamedColor, Processor};
 
 use crate::colors::{dim, resolve, Rgb, Theme};
+use crate::mouse_report::{Format, Tracking};
 
 /// 端末の大きさ (文字の数).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,6 +97,10 @@ pub struct Modes {
     pub alt_scroll: bool,
     /// 貼り付けた文字列を, 目印で挟んで送る (bracketed paste).
     pub bracketed_paste: bool,
+    /// プログラムが知らせてほしいマウスの操作. 要求していなければ [`None`].
+    pub mouse: Option<Tracking>,
+    /// マウスの操作を知らせる形式.
+    pub mouse_format: Format,
 }
 
 /// 画面の 1 文字.
@@ -222,7 +227,24 @@ impl Terminal {
     /// 入力の変換に使う状態.
     pub fn modes(&self) -> Modes {
         let mode = self.term.mode();
+        let mouse = if mode.contains(TermMode::MOUSE_MOTION) {
+            Some(Tracking::Motion)
+        } else if mode.contains(TermMode::MOUSE_DRAG) {
+            Some(Tracking::Drag)
+        } else {
+            mode.contains(TermMode::MOUSE_REPORT_CLICK)
+                .then_some(Tracking::Click)
+        };
+        let mouse_format = if mode.contains(TermMode::SGR_MOUSE) {
+            Format::Sgr
+        } else if mode.contains(TermMode::UTF8_MOUSE) {
+            Format::Utf8
+        } else {
+            Format::Normal
+        };
         Modes {
+            mouse,
+            mouse_format,
             app_cursor: mode.contains(TermMode::APP_CURSOR),
             alt_screen: mode.contains(TermMode::ALT_SCREEN),
             alt_scroll: mode.contains(TermMode::ALTERNATE_SCROLL),

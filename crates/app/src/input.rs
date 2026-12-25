@@ -28,6 +28,8 @@ pub struct Actions {
     pub copy: bool,
     /// クリップボードの文字列を貼り付ける (文字列は, 後の出来事で届く).
     pub paste: bool,
+    /// プログラムへ通知する, ホイールの目盛りの数 (正の数は上).
+    pub wheel: i32,
 }
 
 impl Input {
@@ -48,6 +50,7 @@ impl Input {
     ) -> Actions {
         let mut actions = Actions::default();
         let out = &mut actions.data;
+        let reports = modes.mouse.is_some() && !modifiers.shift;
         for event in events {
             match event {
                 Event::Ime(ImeEvent::Preedit { text, .. }) => {
@@ -63,6 +66,8 @@ impl Input {
                 }
                 // Alt と押した文字は, キーの出来事で送る
                 Event::Text(text) if !modifiers.alt => out.push_str(text),
+                // プログラムがマウスを要求している間の中クリックは, 貼り付けない
+                Event::MiddleClickPaste { .. } if reports => {}
                 Event::Paste(text) | Event::MiddleClickPaste { text, .. } => {
                     out.push_str(&paste::encode(text, modes.bracketed_paste));
                 }
@@ -109,11 +114,15 @@ impl Input {
                     }
                 }
                 Event::MouseWheel { unit, delta, .. } => {
-                    let lines = self.wheel_lines(*unit, delta.y, cell_height);
+                    // 通知するときは, 1 目盛りを 1 回にする
+                    let per_notch = if reports { 1.0 } else { WHEEL_LINES };
+                    let lines = self.wheel_lines(*unit, delta.y, cell_height, per_notch);
                     if lines == 0 {
                         continue;
                     }
-                    if !modes.alt_screen {
+                    if reports {
+                        actions.wheel += lines;
+                    } else if !modes.alt_screen {
                         actions.scrolls.push(Scroll::Lines(lines));
                     } else if modes.alt_scroll {
                         let key = if lines > 0 { Key::Up } else { Key::Down };
@@ -133,11 +142,17 @@ impl Input {
     }
 
     /// ホイールの移動量を, 移動する行数にします (正の数は, 過去の方へ).
-    fn wheel_lines(&mut self, unit: MouseWheelUnit, delta: f32, cell_height: f32) -> i32 {
+    fn wheel_lines(
+        &mut self,
+        unit: MouseWheelUnit,
+        delta: f32,
+        cell_height: f32,
+        per_notch: f32,
+    ) -> i32 {
         self.wheel += match unit {
             MouseWheelUnit::Point => delta / cell_height,
             // 1 画面分の移動は, ホイールの装置からは届かないので, 行と同じに扱う
-            MouseWheelUnit::Line | MouseWheelUnit::Page => delta * WHEEL_LINES,
+            MouseWheelUnit::Line | MouseWheelUnit::Page => delta * per_notch,
         };
         let lines = self.wheel.trunc();
         self.wheel -= lines;
