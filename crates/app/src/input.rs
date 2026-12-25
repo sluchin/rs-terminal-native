@@ -1,10 +1,14 @@
 //! 画面の入力を, 端末へ送る文字列にします.
 
+use std::rc::Rc;
+
 use eframe::egui::{Event, ImeEvent, Key as EguiKey, Modifiers, MouseWheelUnit};
 use rs_terminal_native_core::keys::{encode, Key, Mods};
-use rs_terminal_native_core::layout::{Command, Direction};
+use rs_terminal_native_core::layout::Command;
 use rs_terminal_native_core::paste;
 use rs_terminal_native_core::terminal::{Modes, Scroll};
+
+use crate::keymap::{Action, Keymap};
 
 /// ホイールの 1 目盛りで移動する行数.
 const WHEEL_LINES: f32 = 3.0;
@@ -14,6 +18,8 @@ const WHEEL_LINES: f32 = 3.0;
 pub struct Input {
     /// IME で変換中の文字. 変換していなければ空.
     pub preedit: String,
+    /// キーの割り当て.
+    pub keymap: Rc<Keymap>,
     /// 1 行に満たないで残った, ホイールの移動量 (行).
     wheel: f32,
 }
@@ -76,23 +82,20 @@ impl Input {
                 }
                 Event::Key {
                     key,
+                    physical_key,
                     pressed: true,
                     modifiers,
                     ..
-                } if shortcut(*key, *modifiers).is_some() => {
-                    actions.commands.extend(shortcut(*key, *modifiers));
-                }
-                // rs-terminal と同じく, Ctrl (macOS は Cmd) と Shift を押して, コピーと貼り付けをする
-                Event::Key {
-                    key: key @ (EguiKey::C | EguiKey::V),
-                    pressed: true,
-                    modifiers,
-                    ..
-                } if modifiers.command && modifiers.shift && !modifiers.alt => {
-                    if *key == EguiKey::C {
-                        actions.copy = true;
-                    } else {
-                        actions.paste = true;
+                } if self
+                    .keymap
+                    .action(physical_key.unwrap_or(*key), *modifiers)
+                    .is_some() =>
+                {
+                    match self.keymap.action(physical_key.unwrap_or(*key), *modifiers) {
+                        Some(Action::Layout(command)) => actions.commands.push(command.clone()),
+                        Some(Action::Copy) => actions.copy = true,
+                        Some(Action::Paste) => actions.paste = true,
+                        None => {}
                     }
                 }
                 Event::Key {
@@ -169,24 +172,6 @@ impl Input {
         self.wheel -= lines;
         lines as i32
     }
-}
-
-/// タブと画面を操作するキー (rs-terminal の既定の割り当て).
-fn shortcut(key: EguiKey, modifiers: Modifiers) -> Option<Command> {
-    if !modifiers.command || modifiers.alt {
-        return None;
-    }
-    Some(match (key, modifiers.shift) {
-        (EguiKey::T, true) => Command::NewTab,
-        (EguiKey::W, true) => Command::CloseActivePane,
-        (EguiKey::E, true) => Command::Split(Direction::Row),
-        (EguiKey::O, true) => Command::Split(Direction::Column),
-        (EguiKey::PageDown, false) => Command::Cycle(1),
-        (EguiKey::PageUp, false) => Command::Cycle(-1),
-        (EguiKey::PageDown, true) => Command::MoveActive(1),
-        (EguiKey::PageUp, true) => Command::MoveActive(-1),
-        _ => return None,
-    })
 }
 
 /// `egui` のキーを, 端末のキーにします.

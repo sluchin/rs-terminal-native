@@ -254,3 +254,13 @@ fn reports_the_requested_mouse_events() {
         );
     }
 }
+
+#[test]
+fn limits_the_scrollback() {
+    let mut terminal = Terminal::new(Size { cols: 10, rows: 2 });
+    terminal.set_scrollback(3);
+    terminal.advance("a\r\n".repeat(10).as_bytes());
+    assert_eq!(terminal.screen(Theme::default()).history, 3);
+    terminal.set_scrollback(0);
+    assert_eq!(terminal.screen(Theme::default()).history, 0);
+}

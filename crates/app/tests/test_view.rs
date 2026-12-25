@@ -34,13 +34,14 @@ fn draws_the_screen_and_asks_for_the_ime() {
     let context = egui::Context::default();
     for preedit in ["", "にほ"] {
         let mut output = context.run_ui(egui::RawInput::default(), |ui| {
-            assert!(cell_size(ui).x > 0.0);
+            assert!(cell_size(ui, 15.0).x > 0.0);
             let area = ui.max_rect();
             // 選んでいない画面は, カーソルを薄くして, IME に知らせない
             let other = Focus {
                 active: false,
                 ime: false,
                 x11: false,
+                font_size: 15.0,
             };
             draw(ui, area, &screen, preedit, other);
             assert!(ui.ctx().output(|o| o.ime.is_none()));
@@ -48,6 +49,7 @@ fn draws_the_screen_and_asks_for_the_ime() {
                 active: true,
                 ime: true,
                 x11: false,
+                font_size: 15.0,
             };
             draw(ui, area, &screen, preedit, focus);
         });
@@ -81,6 +83,7 @@ fn shows_the_position_only_while_scrolled_back() {
             active: true,
             ime: true,
             x11: false,
+            font_size: 15.0,
         };
         draw(ui, ui.max_rect(), &screen, "", focus);
     });

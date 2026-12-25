@@ -202,7 +202,7 @@ impl TabBar {
 }
 
 /// フォーカスを受け取らないボタン.
-fn button(ui: &mut Ui, rect: Rect, id: Id, text: &str) -> egui::Response {
+pub(crate) fn button(ui: &mut Ui, rect: Rect, id: Id, text: &str) -> egui::Response {
     let response = ui.interact(rect, id, Sense::CLICK);
     if response.hovered() {
         ui.painter()

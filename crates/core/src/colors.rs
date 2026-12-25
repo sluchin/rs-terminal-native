@@ -9,6 +9,26 @@ use alacritty_terminal::vte::ansi::{Color, NamedColor};
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Rgb(pub u8, pub u8, pub u8);
 
+impl Rgb {
+    /// `#rgb` か `#rrggbb` の形の色を解釈します.
+    pub fn parse(text: &str) -> Option<Self> {
+        let digits = text.trim().strip_prefix('#')?;
+        if !digits.chars().all(|c| c.is_ascii_hexdigit()) {
+            return None;
+        }
+        let value = u32::from_str_radix(digits, 16).ok()?;
+        let byte = |shift: u32| (value >> shift) as u8;
+        match digits.len() {
+            3 => {
+                let double = |shift: u32| (byte(shift) & 0xf) * 0x11;
+                Some(Rgb(double(8), double(4), double(0)))
+            }
+            6 => Some(Rgb(byte(16), byte(8), byte(0))),
+            _ => None,
+        }
+    }
+}
+
 /// 指定の無い文字と背景の色.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Theme {

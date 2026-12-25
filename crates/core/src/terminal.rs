@@ -145,6 +145,8 @@ pub enum Underline {
 pub struct Screen {
     /// 背景の色.
     pub background: Rgb,
+    /// 指定の無い文字の色.
+    pub foreground: Rgb,
     /// 表示するものがある文字 (空白でも, 背景の色や線があれば含む).
     pub cells: Vec<Cell>,
     /// カーソルの位置 (行, 桁).
@@ -171,6 +173,18 @@ impl EventListener for Listener {
     }
 }
 
+/// 指定しないときの, さかのぼって見られる行数.
+const SCROLLBACK: usize = 10_000;
+
+/// 端末の動作の設定.
+fn config(scrollback: usize) -> Config {
+    Config {
+        scrolling_history: scrollback,
+        semantic_escape_chars: WORD_SEPARATORS.to_string(),
+        ..Config::default()
+    }
+}
+
 /// 端末.
 pub struct Terminal {
     term: Term<Listener>,
@@ -183,16 +197,17 @@ impl Terminal {
     /// 指定した大きさの, 空の端末を作ります.
     pub fn new(size: Size) -> Self {
         let (sender, events) = channel();
-        let config = Config {
-            semantic_escape_chars: WORD_SEPARATORS.to_string(),
-            ..Config::default()
-        };
         Self {
-            term: Term::new(config, &size, Listener(sender)),
+            term: Term::new(config(SCROLLBACK), &size, Listener(sender)),
             parser: Processor::new(),
             events,
             title: None,
         }
+    }
+
+    /// さかのぼって見られる行数を変えます.
+    pub fn set_scrollback(&mut self, lines: u32) {
+        self.term.set_options(config(lines as usize));
     }
 
     /// プログラムの出力を反映します.
@@ -354,6 +369,7 @@ impl Terminal {
             })
             .collect();
         Screen {
+            foreground: theme.foreground,
             background: resolve(
                 Color::Named(NamedColor::Background),
                 false,
