@@ -13,6 +13,7 @@ use alacritty_terminal::vte::ansi::{Color, NamedColor, Processor};
 
 use crate::colors::{dim, resolve, Rgb, Theme};
 use crate::mouse_report::{Format, Tracking};
+use crate::search::{self, Find, Options};
 
 /// 端末の大きさ (文字の数).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -203,6 +204,19 @@ impl Terminal {
             events,
             title: None,
         }
+    }
+
+    /// 文字列を探して, 一致した箇所を選びます.
+    ///
+    /// # Returns
+    ///
+    /// 見つかったかどうか.
+    ///
+    /// # Errors
+    ///
+    /// 正規表現が正しくないとき.
+    pub fn search(&mut self, query: &str, options: Options, find: Find) -> Result<bool, String> {
+        search::search(&mut self.term, query, options, find)
     }
 
     /// さかのぼって見られる行数を変えます.

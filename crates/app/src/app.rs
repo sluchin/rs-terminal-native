@@ -18,6 +18,7 @@ use crate::keymap::Keymap;
 use crate::mouse::{Action, Grid, Mouse, AUTO_SCROLL_INTERVAL};
 use crate::notice;
 use crate::panes::{self, Divider};
+use crate::searchbar::{self, SearchBar};
 use crate::tabbar::{self, TabBar, TabItem};
 use crate::view;
 
@@ -73,11 +74,27 @@ pub struct Settings {
     pub fonts: Option<fontdb::Database>,
 }
 
+/// 検索の入力欄の上の操作かどうか (端末には届けない).
+fn covered(event: &Event, bar: Option<Rect>, pointer: Option<Pos2>) -> bool {
+    let Some(bar) = bar else {
+        return false;
+    };
+    match event {
+        Event::PointerButton {
+            pos, pressed: true, ..
+        }
+        | Event::MiddleClickPaste { pos, .. } => bar.contains(*pos),
+        Event::MouseWheel { .. } => pointer.is_some_and(|pos| bar.contains(pos)),
+        _ => false,
+    }
+}
+
 /// 1 つの画面.
 struct Pane {
     session: Session,
     input: Input,
     mouse: Mouse,
+    search: SearchBar,
 }
 
 impl Pane {
@@ -91,6 +108,7 @@ impl Pane {
             session,
             input: Input::default(),
             mouse: Mouse::default(),
+            search: SearchBar::default(),
         })
     }
 
@@ -333,6 +351,23 @@ impl App {
             .contains_key(&self.layout.active_tab().active_pane)
     }
 
+    /// 検索の入力欄が受けている間に, 端末にも届ける出来事かどうか.
+    fn passes(&self, event: &Event) -> bool {
+        match event {
+            Event::Key {
+                key,
+                physical_key,
+                modifiers,
+                ..
+            } => self
+                .keymap
+                .action(physical_key.unwrap_or(*key), *modifiers)
+                .is_some(),
+            Event::Ime(_) | Event::Text(_) | Event::Paste(_) => false,
+            _ => true,
+        }
+    }
+
     /// タブの列に出す内容.
     fn tab_items(&self) -> Vec<TabItem> {
         self.layout
@@ -380,7 +415,7 @@ impl App {
 
     /// 画面の右クリックのメニュー.
     fn context_menu(&mut self, ui: &mut egui::Ui, id: u64, rect: Rect, reports: bool) {
-        let Some(pane) = self.panes.get(&id) else {
+        let Some(pane) = self.panes.get_mut(&id) else {
             return;
         };
         let response = ui.interact(rect, Id::unique(("pane", id)), Sense::CLICK);
@@ -388,6 +423,7 @@ impl App {
         if reports && !response.context_menu_opened() {
             return;
         }
+        let mut find = false;
         response.context_menu(|ui| {
             let selected = pane.session.terminal().selected_text();
             let copy = egui::Button::new("コピー");
@@ -398,7 +434,13 @@ impl App {
                 ui.ctx()
                     .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
             }
+            if ui.button("検索").clicked() {
+                find = true;
+            }
         });
+        if find {
+            pane.search.open();
+        }
     }
 }
 
@@ -448,20 +490,31 @@ impl eframe::App for App {
         let font_size = f32::from(self.config.font_size);
         let cell = view::cell_size(ui, font_size);
         let split = arrangement.panes.len() > 1;
+        // 検索の入力欄が受けている間は, 割り当てたキーだけを端末の操作にする
+        let searching = arrangement
+            .panes
+            .iter()
+            .any(|(id, _)| self.panes.get(id).is_some_and(|pane| pane.search.focused()));
 
         for &(id, rect) in &arrangement.panes {
             let is_active = id == active;
             let hovered = pointer.map_or(is_active, |pos: Pos2| rect.contains(pos));
+            let bar = self
+                .panes
+                .get(&id)
+                .filter(|pane| pane.search.is_open())
+                .map(|_| searchbar::rect(rect));
             let routed: Vec<Event> = events
                 .iter()
                 .filter(|event| routes(event, rect, is_active, hovered, captured))
+                .filter(|event| !covered(event, bar, pointer))
+                .filter(|event| !searching || self.passes(event))
                 .cloned()
                 .collect();
-            if !is_active
-                && routed
-                    .iter()
-                    .any(|event| matches!(event, Event::PointerButton { pressed: true, .. }))
-            {
+            let pressed = events.iter().any(|event| {
+                matches!(event, Event::PointerButton { pos, pressed: true, .. } if rect.contains(*pos))
+            });
+            if !is_active && !captured && pressed {
                 commands.push(Command::SelectPane(id));
             }
 
@@ -502,6 +555,9 @@ impl eframe::App for App {
                 ui.ctx()
                     .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
             }
+            if actions.find {
+                pane.search.open();
+            }
             if !actions.data.is_empty() {
                 log::debug!("send: {:?}", actions.data);
                 pane.session.terminal().clear_selection();
@@ -511,13 +567,17 @@ impl eframe::App for App {
             let screen = pane.session.terminal().screen(self.theme);
             let focus = view::Focus {
                 active: is_active,
-                // 名前の入力中は, IME を入力欄が使う
-                ime: is_active && !self.tabbar.renaming(),
+                // 名前と検索の入力中は, IME を入力欄が使う
+                ime: is_active && !self.tabbar.renaming() && !searching,
                 x11: self.x11,
                 font_size,
             };
             view::draw(ui, rect, &screen, &pane.input.preedit, focus);
             self.context_menu(ui, id, rect, modes.mouse.is_some() && !modifiers.shift);
+            if let Some(pane) = self.panes.get_mut(&id) {
+                let mut terminal = pane.session.terminal();
+                pane.search.show(ui, id, rect, &mut terminal);
+            }
             if split && is_active {
                 ui.painter()
                     .rect_stroke(rect, 0.0, (1.0, ACTIVE_COLOR), StrokeKind::Inside);

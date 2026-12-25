@@ -6,7 +6,7 @@ WebView を使わず、Rust だけで描画するクロスプラットフォー�
 
 ## 状況
 
-試作の段階です。シェルの起動と、入出力の表示 (色と属性を含む)、日本語入力、スクロールバック、マウスでの選択とコピー、貼り付け (Ctrl+Shift+C / V、macOS は Cmd+Shift+C / V)、`vim` などへのマウスの通知、タブと分割、設定ファイルができます。検索とログの記録は、まだありません。実装の順序と方式は [TODO.md](TODO.md) にあります。
+試作の段階です。シェルの起動と、入出力の表示 (色と属性を含む)、日本語入力、スクロールバック、マウスでの選択とコピー、貼り付け (Ctrl+Shift+C / V、macOS は Cmd+Shift+C / V)、`vim` などへのマウスの通知、タブと分割、設定ファイル、画面内の検索ができます。ログの記録は、まだありません。実装の順序と方式は [TODO.md](TODO.md) にあります。
 
 ## キー操作
 
@@ -20,6 +20,9 @@ macOS は、Ctrl の代わりに Cmd でも操作できます。割り当ては�
 | 次のタブ / 前のタブ | Ctrl+PageDown / Ctrl+PageUp |
 | タブを右へ / 左へ動かす | Ctrl+Shift+PageDown / Ctrl+Shift+PageUp |
 | コピー / 貼り付け | Ctrl+Shift+C / Ctrl+Shift+V |
+| 画面内の検索 | Ctrl+Shift+F |
+
+検索の入力欄では、Enter で次 (下)、Shift+Enter で前 (上) へ移り、Esc で閉じます。`Aa` は大文字と小文字の区別、`.*` は正規表現です。右クリックのメニューからも開けます。入力欄への貼り付けは Ctrl+Shift+V です。
 
 ## 設定
 
@@ -49,9 +52,9 @@ macOS は、Ctrl の代わりに Cmd でも操作できます。割り当ては�
 | `shell` | 起動するシェルのパス。起動できなければ、OS の既定を使う | 環境変数 `SHELL` (Windows では `COMSPEC`) |
 | `shellArgs` | シェルに渡す引数 | `[]` |
 | `cwd` | シェルを起動するディレクトリ。先頭の `~` はホームディレクトリ | ホームディレクトリ |
-| `keybindings` | キーの割り当て。項目は `newTab`、`closePane`、`splitRow`、`splitColumn`、`nextTab`、`prevTab`、`moveTabNext`、`moveTabPrev`、`copy`、`paste` (空の文字列で外す) | 上の表 |
+| `keybindings` | キーの割り当て。項目は `newTab`、`closePane`、`splitRow`、`splitColumn`、`nextTab`、`prevTab`、`moveTabNext`、`moveTabPrev`、`find`、`copy`、`paste` (空の文字列で外す) | 上の表 |
 
-`shell`、`shellArgs`、`cwd` は、次に開くタブと分割から使います。`logAppend`、`logPlain`、`logTimestamp` と、`keybindings` の `find` は、機能を作るまで使いません。
+`shell`、`shellArgs`、`cwd` は、次に開くタブと分割から使います。`logAppend`、`logPlain`、`logTimestamp` は、ログの記録を作るまで使いません。
 
 `rs-terminal` との違い: `shell` に MinGW のシェルの名前は書けません。色は 16 進の形だけです。`imeWorkaround` と `checkForUpdates` はありません。
 

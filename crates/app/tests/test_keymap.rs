@@ -64,3 +64,12 @@ fn builds_the_keymap() {
     };
     assert_eq!(keymap.action(Key::C, mac), Some(&Action::Copy));
 }
+
+#[test]
+fn assigns_the_search_key() {
+    let shift = Modifiers {
+        shift: true,
+        ..Modifiers::CTRL
+    };
+    assert_eq!(Keymap::default().action(Key::F, shift), Some(&Action::Find));
+}

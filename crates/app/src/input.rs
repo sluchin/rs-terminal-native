@@ -35,6 +35,8 @@ pub struct Actions {
     pub copy: bool,
     /// クリップボードの文字列を貼り付ける (文字列は, 後の出来事で届く).
     pub paste: bool,
+    /// 検索の入力欄を開く.
+    pub find: bool,
     /// プログラムへ通知する, ホイールの目盛りの数 (正の数は上).
     pub wheel: i32,
     /// タブと画面を変える操作 (順に行う).
@@ -95,6 +97,7 @@ impl Input {
                         Some(Action::Layout(command)) => actions.commands.push(command.clone()),
                         Some(Action::Copy) => actions.copy = true,
                         Some(Action::Paste) => actions.paste = true,
+                        Some(Action::Find) => actions.find = true,
                         None => {}
                     }
                 }

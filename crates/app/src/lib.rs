@@ -14,6 +14,8 @@ pub mod mouse;
 pub mod notice;
 /// 分割した画面の配置を決めるモジュール.
 pub mod panes;
+/// 画面内の検索の入力欄のモジュール.
+pub mod searchbar;
 /// タブの列と, 「≡」のメニューのモジュール.
 pub mod tabbar;
 /// 端末の画面を描くモジュール.
