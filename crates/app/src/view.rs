@@ -5,11 +5,9 @@ use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::{
     Color32, FontId, IMEPurpose, Painter, Pos2, Rect, Stroke, StrokeKind, Ui, Vec2,
 };
-use rs_terminal_native_core::colors::{Rgb, Theme};
+use rs_terminal_native_core::colors::Rgb;
 use rs_terminal_native_core::terminal::{Cell, Screen, Size, Underline};
 
-/// 文字の大きさ.
-const FONT_SIZE: f32 = 15.0;
 /// 太字にするために, ずらして重ねる幅.
 const BOLD_OFFSET: f32 = 0.6;
 
@@ -43,13 +41,14 @@ fn color(rgb: Rgb) -> Color32 {
 }
 
 /// 端末の文字の形.
-fn font() -> FontId {
-    FontId::monospace(FONT_SIZE)
+fn font(size: f32) -> FontId {
+    FontId::monospace(size)
 }
 
 /// 1 文字 (半角) が使う大きさ.
-pub fn cell_size(ui: &Ui) -> Vec2 {
-    ui.fonts_mut(|fonts| Vec2::new(fonts.glyph_width(&font(), 'M'), fonts.row_height(&font())))
+pub fn cell_size(ui: &Ui, font_size: f32) -> Vec2 {
+    let font = font(font_size);
+    ui.fonts_mut(|fonts| Vec2::new(fonts.glyph_width(&font, 'M'), fonts.row_height(&font)))
 }
 
 /// 表示できる文字の数.
@@ -94,11 +93,11 @@ pub fn is_x11(unix: bool, wayland_display: Option<&str>) -> bool {
 }
 
 /// 1 文字と, その下線と取り消し線を描きます.
-fn draw_cell(painter: &Painter, c: &Cell, rect: Rect) {
+fn draw_cell(painter: &Painter, c: &Cell, rect: Rect, font_size: f32) {
     let fg = color(c.fg);
     if !c.text.is_empty() {
         let format = TextFormat {
-            font_id: font(),
+            font_id: font(font_size),
             color: fg,
             italics: c.italic,
             ..Default::default()
@@ -139,6 +138,8 @@ pub struct Focus {
     pub ime: bool,
     /// X11 で動いているかどうか.
     pub x11: bool,
+    /// 文字の大きさ.
+    pub font_size: f32,
 }
 
 /// 画面を描いて, IME にカーソルの位置を知らせます.
@@ -151,14 +152,14 @@ pub struct Focus {
 /// * `preedit` - IME で変換中の文字.
 /// * `focus` - 入力との関係.
 pub fn draw(ui: &Ui, area: Rect, screen: &Screen, preedit: &str, focus: Focus) {
-    let cell = cell_size(ui);
+    let cell = cell_size(ui, focus.font_size);
     let position = |row: usize, col: usize| -> Pos2 {
         area.min + Vec2::new(col as f32 * cell.x, row as f32 * cell.y)
     };
     // 全角の文字が, 隣の画面にはみ出さないようにする
     let painter = &ui.painter_at(area);
     let background = color(screen.background);
-    let foreground = color(Theme::default().foreground);
+    let foreground = color(screen.foreground);
     painter.rect_filled(area, 0.0, background);
 
     let rect = |c: &Cell| {
@@ -179,13 +180,13 @@ pub fn draw(ui: &Ui, area: Rect, screen: &Screen, preedit: &str, focus: Focus) {
     }
     // 文字は 1 つずつ桁の位置に置く (代わりのフォントの幅が違っても, 後ろがずれない)
     for c in &screen.cells {
-        draw_cell(painter, c, rect(c));
+        draw_cell(painter, c, rect(c), focus.font_size);
     }
 
     let cursor = position(screen.cursor.0, screen.cursor.1);
     let cursor_rect = Rect::from_min_size(cursor, cell);
     if !preedit.is_empty() {
-        let galley = painter.layout_no_wrap(preedit.to_string(), font(), foreground);
+        let galley = painter.layout_no_wrap(preedit.to_string(), font(focus.font_size), foreground);
         let rect = Rect::from_min_size(cursor, galley.size());
         painter.rect_filled(rect, 0.0, background);
         painter.galley(cursor, galley, foreground);

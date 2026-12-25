@@ -1,16 +1,22 @@
 //! アプリケーションの画面. 1 回の描画で, 入力を送り, 端末の内容を描く.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use eframe::egui::{self, Color32, CursorIcon, Event, Id, Pos2, Rect, Sense, StrokeKind};
 use rs_pty::shell::Shell;
 use rs_terminal_native_core::colors::Theme;
+use rs_terminal_native_core::config::{self, Config};
 use rs_terminal_native_core::layout::{Command, Direction, Layout, DEFAULT_RATIO};
 use rs_terminal_native_core::session::Session;
 use rs_terminal_native_core::terminal::Size;
 
+use crate::fonts;
 use crate::input::Input;
+use crate::keymap::Keymap;
 use crate::mouse::{Action, Grid, Mouse, AUTO_SCROLL_INTERVAL};
+use crate::notice;
 use crate::panes::{self, Divider};
 use crate::tabbar::{self, TabBar, TabItem};
 use crate::view;
@@ -54,6 +60,19 @@ fn routes(event: &Event, rect: Rect, active: bool, hovered: bool, captured: bool
     }
 }
 
+/// アプリケーションを動かす環境.
+#[derive(Debug, Clone)]
+pub struct Settings {
+    /// 設定ファイルの場所. [`None`] なら, 既定の設定.
+    pub path: Option<PathBuf>,
+    /// 設定で指定しないときのシェル.
+    pub shell: Shell,
+    /// ホームディレクトリ.
+    pub home: Option<PathBuf>,
+    /// 使えるフォント. [`None`] なら, 標準のフォントを使う.
+    pub fonts: Option<fontdb::Database>,
+}
+
 /// 1 つの画面.
 struct Pane {
     session: Session,
@@ -63,9 +82,9 @@ struct Pane {
 
 impl Pane {
     /// シェルを起動する.
-    fn spawn(context: &egui::Context, shell: &Shell) -> Result<Self, String> {
+    fn spawn(context: &egui::Context, shell: &Shell, cwd: Option<&Path>) -> Result<Self, String> {
         let context = context.clone();
-        let session = Session::spawn(shell, None, INITIAL_SIZE, move || {
+        let session = Session::spawn(shell, cwd, INITIAL_SIZE, move || {
             context.request_repaint();
         })?;
         Ok(Self {
@@ -73,6 +92,12 @@ impl Pane {
             input: Input::default(),
             mouse: Mouse::default(),
         })
+    }
+
+    /// 設定を反映する.
+    fn configure(&mut self, scrollback: u32, keymap: &Rc<Keymap>) {
+        self.session.terminal().set_scrollback(scrollback);
+        self.input.keymap = keymap.clone();
     }
 
     /// マウスによる操作を行う.
@@ -106,7 +131,18 @@ impl Pane {
 /// アプリケーション.
 pub struct App {
     context: egui::Context,
-    shell: Shell,
+    settings: Settings,
+    config: Config,
+    theme: Theme,
+    keymap: Rc<Keymap>,
+    /// 設定ファイルを読めなかった理由.
+    load_error: Option<String>,
+    /// 解釈できなかった設定.
+    config_errors: Vec<String>,
+    /// 設定のシェルを起動できなかった理由.
+    shell_error: Option<String>,
+    /// 閉じた知らせ. 内容が変わったら, また表示する.
+    dismissed: Vec<String>,
     layout: Layout,
     panes: HashMap<u64, Pane>,
     tabbar: TabBar,
@@ -115,7 +151,7 @@ pub struct App {
 }
 
 impl App {
-    /// シェルを起動して, アプリケーションを作ります.
+    /// 既定の設定で, アプリケーションを作ります.
     ///
     /// # Arguments
     ///
@@ -127,18 +163,112 @@ impl App {
     ///
     /// シェルを起動できないとき.
     pub fn new(context: egui::Context, shell: &Shell, x11: bool) -> Result<Self, String> {
-        let layout = Layout::default();
-        let first = Pane::spawn(&context, shell)?;
-        let panes = HashMap::from([(layout.active_tab().active_pane, first)]);
-        Ok(Self {
-            context,
+        let settings = Settings {
+            path: None,
             shell: shell.clone(),
-            layout,
-            panes,
+            home: None,
+            fonts: None,
+        };
+        Self::with_settings(context, settings, x11)
+    }
+
+    /// 設定ファイルを読み込んで, アプリケーションを作ります.
+    ///
+    /// # Errors
+    ///
+    /// シェルを起動できないとき.
+    pub fn with_settings(
+        context: egui::Context,
+        settings: Settings,
+        x11: bool,
+    ) -> Result<Self, String> {
+        let (config, load_error) = match config::load(settings.path.as_deref()) {
+            Ok(config) => (config, None),
+            Err(error) => (Config::default(), Some(error)),
+        };
+        let mut app = Self {
+            context,
+            settings,
+            config: Config::default(),
+            theme: Theme::default(),
+            keymap: Rc::default(),
+            load_error,
+            config_errors: Vec::new(),
+            shell_error: None,
+            dismissed: Vec::new(),
+            layout: Layout::default(),
+            panes: HashMap::new(),
             tabbar: TabBar::default(),
             title: String::new(),
             x11,
-        })
+        };
+        app.configure(config);
+        let first = app.spawn()?;
+        app.panes.insert(app.layout.active_tab().active_pane, first);
+        Ok(app)
+    }
+
+    /// 使っている設定.
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+
+    /// 画面の上に知らせる内容.
+    pub fn messages(&self) -> Vec<String> {
+        self.load_error
+            .iter()
+            .chain(&self.config_errors)
+            .chain(&self.shell_error)
+            .cloned()
+            .collect()
+    }
+
+    /// 設定を反映する.
+    fn configure(&mut self, config: Config) {
+        let (theme, mut errors) = config.theme();
+        let (keymap, key_errors) = Keymap::build(&config.keybindings);
+        errors.extend(key_errors);
+        self.theme = theme;
+        self.keymap = Rc::new(keymap);
+        self.config_errors = errors;
+        for pane in self.panes.values_mut() {
+            pane.configure(config.scrollback, &self.keymap);
+        }
+        if let Some(database) = &self.settings.fonts {
+            self.context
+                .set_fonts(fonts::definitions(database, &config.font_family));
+        }
+        self.config = config;
+    }
+
+    /// 設定ファイルを読み直す. 読めないときは, 使っている設定のままにする.
+    fn reload(&mut self) {
+        match config::load(self.settings.path.as_deref()) {
+            Ok(config) => {
+                self.load_error = None;
+                if config != self.config {
+                    self.shell_error = None;
+                    self.configure(config);
+                }
+            }
+            Err(error) => self.load_error = Some(error),
+        }
+    }
+
+    /// 設定のシェルで, 画面を作る. 起動できなければ, 既定のシェルを使う.
+    fn spawn(&mut self) -> Result<Pane, String> {
+        let cwd = self.config.directory(self.settings.home.clone());
+        let shell = self.config.shell(&self.settings.shell);
+        let mut pane = Pane::spawn(&self.context, &shell, cwd.as_deref()).or_else(|error| {
+            if self.config.shell.is_none() {
+                return Err(error);
+            }
+            let pane = Pane::spawn(&self.context, &self.settings.shell, cwd.as_deref())?;
+            self.shell_error = Some(format!("設定のシェルを起動できません: {error}"));
+            Ok(pane)
+        })?;
+        pane.configure(self.config.scrollback, &self.keymap);
+        Ok(pane)
     }
 
     /// タブと画面の状態.
@@ -171,7 +301,7 @@ impl App {
             if self.panes.contains_key(&id) {
                 continue;
             }
-            match Pane::spawn(&self.context, &self.shell) {
+            match self.spawn() {
                 Ok(pane) => {
                     self.panes.insert(id, pane);
                 }
@@ -278,8 +408,18 @@ impl eframe::App for App {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
+        // ウィンドウに戻ったときに, 直した設定を反映する
+        if ui.input(|i| i.events.contains(&Event::WindowFocused(true))) {
+            self.reload();
+        }
         let area = ui.max_rect();
-        let (bar, body) = area.split_top_bottom_at_y(area.top() + tabbar::HEIGHT);
+        let (bar, rest) = area.split_top_bottom_at_y(area.top() + tabbar::HEIGHT);
+        let mut messages = self.messages();
+        if messages == self.dismissed {
+            messages.clear();
+        }
+        let top = rest.top() + notice::height(&messages);
+        let (band, body) = rest.split_top_bottom_at_y(top);
         let (events, modifiers, time, pointer) = ui.input(|i| {
             (
                 i.events.clone(),
@@ -301,7 +441,12 @@ impl eframe::App for App {
         let (active_tab, active) = (tab.id, tab.active_pane);
         let arrangement = panes::arrange(&tab.root, body);
         let mut commands = self.tabbar.show(ui, bar, &items, active_tab);
-        let cell = view::cell_size(ui);
+        if notice::show(ui, band, &messages) {
+            self.dismissed = messages;
+            self.context.request_repaint();
+        }
+        let font_size = f32::from(self.config.font_size);
+        let cell = view::cell_size(ui, font_size);
         let split = arrangement.panes.len() > 1;
 
         for &(id, rect) in &arrangement.panes {
@@ -363,12 +508,13 @@ impl eframe::App for App {
                 report(pane.session.write(&actions.data));
             }
 
-            let screen = pane.session.terminal().screen(Theme::default());
+            let screen = pane.session.terminal().screen(self.theme);
             let focus = view::Focus {
                 active: is_active,
                 // 名前の入力中は, IME を入力欄が使う
                 ime: is_active && !self.tabbar.renaming(),
                 x11: self.x11,
+                font_size,
             };
             view::draw(ui, rect, &screen, &pane.input.preedit, focus);
             self.context_menu(ui, id, rect, modes.mouse.is_some() && !modifiers.shift);

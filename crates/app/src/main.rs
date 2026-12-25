@@ -2,8 +2,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use eframe::egui;
-use rs_terminal_native::app::{App, TITLE};
+use rs_terminal_native::app::{App, Settings, TITLE};
 use rs_terminal_native::view;
+use rs_terminal_native_core::config::default_path;
 use rs_terminal_native_core::session::login_shell;
 
 // ウィンドウを開いてイベントループを回すだけなので, cargo test では確かめられない.
@@ -26,9 +27,17 @@ fn main() -> eframe::Result {
                 cfg!(all(unix, not(target_os = "macos"))),
                 std::env::var("WAYLAND_DISPLAY").ok().as_deref(),
             );
-            Ok(Box::new(App::new(
+            let mut fonts = fontdb::Database::new();
+            fonts.load_system_fonts();
+            let settings = Settings {
+                path: default_path(),
+                shell: login_shell(),
+                home: dirs::home_dir(),
+                fonts: Some(fonts),
+            };
+            Ok(Box::new(App::with_settings(
                 creation.egui_ctx.clone(),
-                &login_shell(),
+                settings,
                 x11,
             )?))
         }),

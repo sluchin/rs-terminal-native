@@ -6,11 +6,11 @@ WebView を使わず、Rust だけで描画するクロスプラットフォー�
 
 ## 状況
 
-試作の段階です。シェルの起動と、入出力の表示 (色と属性を含む)、日本語入力、スクロールバック、マウスでの選択とコピー、貼り付け (Ctrl+Shift+C / V、macOS は Cmd+Shift+C / V)、`vim` などへのマウスの通知、タブと分割ができます。設定ファイル、検索、ログの記録は、まだありません。実装の順序と方式は [TODO.md](TODO.md) にあります。
+試作の段階です。シェルの起動と、入出力の表示 (色と属性を含む)、日本語入力、スクロールバック、マウスでの選択とコピー、貼り付け (Ctrl+Shift+C / V、macOS は Cmd+Shift+C / V)、`vim` などへのマウスの通知、タブと分割、設定ファイルができます。検索とログの記録は、まだありません。実装の順序と方式は [TODO.md](TODO.md) にあります。
 
 ## キー操作
 
-macOS は、Ctrl の代わりに Cmd を押します。割り当ての変更は、まだできません。
+macOS は、Ctrl の代わりに Cmd でも操作できます。割り当ては、設定の `keybindings` で変えられます。
 
 | 操作 | キー |
 |:---|:---|
@@ -20,6 +20,40 @@ macOS は、Ctrl の代わりに Cmd を押します。割り当ての変更は�
 | 次のタブ / 前のタブ | Ctrl+PageDown / Ctrl+PageUp |
 | タブを右へ / 左へ動かす | Ctrl+Shift+PageDown / Ctrl+Shift+PageUp |
 | コピー / 貼り付け | Ctrl+Shift+C / Ctrl+Shift+V |
+
+## 設定
+
+設定は JSON のファイル `config.json` に書きます。ファイルが無くても動きます。書いていない項目は、既定値になります。直したあとにウィンドウに戻ると、読み直します。
+
+| OS | 場所 |
+|:---|:---|
+| Linux | `~/.config/rs-terminal-native/config.json` |
+| macOS | `~/Library/Application Support/rs-terminal-native/config.json` |
+| Windows | `%APPDATA%\rs-terminal-native\config.json` |
+
+```json
+{
+  "fontFamily": "JetBrains Mono, monospace",
+  "fontSize": 15,
+  "keybindings": { "newTab": "Ctrl+T" }
+}
+```
+
+| 項目 | 内容 | 既定値 |
+|:---|:---|:---|
+| `fontFamily` | フォント。先頭から探して、最初に見つかったものを使う (`monospace` などの総称は、探さない) | `Menlo, Consolas, 'DejaVu Sans Mono', monospace` |
+| `fontSize` | 文字の大きさ。6 から 72 | `14` |
+| `scrollback` | さかのぼれる行数。0 から 100000 | `10000` |
+| `background` | 背景の色。`#rgb` か `#rrggbb` | `#181a20` |
+| `foreground` | 文字の色。`#rgb` か `#rrggbb` | `#e6e6e6` |
+| `shell` | 起動するシェルのパス。起動できなければ、OS の既定を使う | 環境変数 `SHELL` (Windows では `COMSPEC`) |
+| `shellArgs` | シェルに渡す引数 | `[]` |
+| `cwd` | シェルを起動するディレクトリ。先頭の `~` はホームディレクトリ | ホームディレクトリ |
+| `keybindings` | キーの割り当て。項目は `newTab`、`closePane`、`splitRow`、`splitColumn`、`nextTab`、`prevTab`、`moveTabNext`、`moveTabPrev`、`copy`、`paste` (空の文字列で外す) | 上の表 |
+
+`shell`、`shellArgs`、`cwd` は、次に開くタブと分割から使います。`logAppend`、`logPlain`、`logTimestamp` と、`keybindings` の `find` は、機能を作るまで使いません。
+
+`rs-terminal` との違い: `shell` に MinGW のシェルの名前は書けません。色は 16 進の形だけです。`imeWorkaround` と `checkForUpdates` はありません。
 
 ## 実行
 
