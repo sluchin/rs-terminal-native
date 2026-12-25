@@ -9,6 +9,7 @@ use eframe::egui::{
 use eframe::App as _;
 use rs_pty::shell::Shell;
 use rs_terminal_native::app::{report, App, TITLE};
+use rs_terminal_native::tabbar::HEIGHT;
 use rs_terminal_native_core::colors::Theme;
 
 fn sh(script: &str) -> Shell {
@@ -139,7 +140,7 @@ fn selects_copies_and_pastes() {
     frames_until(&context, &mut app, |app, _| text(app).contains("hello"));
 
     let button = |x: f32, pressed| Event::PointerButton {
-        pos: pos2(x, 2.0),
+        pos: pos2(x, HEIGHT + 2.0),
         button: PointerButton::Primary,
         pressed,
         modifiers: Modifiers::NONE,
@@ -191,7 +192,7 @@ fn scrolls_while_dragging_above_the_window() {
     let mut app = App::new(context.clone(), &sh(script), false).unwrap();
     frames_until(&context, &mut app, |app, _| text(app).contains("line1999"));
     let press = Event::PointerButton {
-        pos: pos2(1.0, 2.0),
+        pos: pos2(1.0, HEIGHT + 2.0),
         button: PointerButton::Primary,
         pressed: true,
         modifiers: Modifiers::NONE,
@@ -212,7 +213,7 @@ fn reports_the_mouse_to_the_program() {
     let mut app = App::new(context.clone(), &sh(script), false).unwrap();
     frames_until(&context, &mut app, |app, _| text(app).contains("ready"));
     let button = |pressed| Event::PointerButton {
-        pos: pos2(1.0, 2.0),
+        pos: pos2(1.0, HEIGHT + 2.0),
         button: PointerButton::Primary,
         pressed,
         modifiers: Modifiers::NONE,

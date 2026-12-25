@@ -1,0 +1,219 @@
+//! タブの列と, 「≡」のメニューを表示します.
+//!
+//! 端末のキー入力を奪わないように, タブとボタンはキーボードのフォーカスを受け取らない.
+
+use eframe::egui::text::{CCursor, CCursorRange};
+use eframe::egui::{
+    self, pos2, vec2, Align2, Color32, FontId, Id, Key, Popup, Rect, Sense, TextEdit, Ui, UiBuilder,
+};
+use rs_terminal_native_core::layout::Command;
+
+/// タブの列の高さ.
+pub const HEIGHT: f32 = 28.0;
+/// タブの最大の幅.
+pub const TAB_WIDTH: f32 = 200.0;
+/// 名前もタイトルも無いタブの名前.
+const DEFAULT_LABEL: &str = "ターミナル";
+
+/// 列の背景の色.
+const BAR: Color32 = Color32::from_rgb(45, 45, 45);
+/// 選んでいるタブの色.
+const ACTIVE: Color32 = Color32::from_rgb(30, 30, 30);
+/// 文字の色.
+const TEXT: Color32 = Color32::from_rgb(212, 212, 212);
+/// 落とす先を示す色.
+const TARGET: Color32 = Color32::from_rgb(36, 114, 200);
+
+/// 表示するタブ.
+#[derive(Debug, Clone)]
+pub struct TabItem {
+    /// タブの番号.
+    pub id: u64,
+    /// 表示する名前.
+    pub label: String,
+}
+
+/// タブに出す名前を決めます. 手で付けた名前, 端末のタイトル, 「ターミナル」の順に使います.
+pub fn label(name: Option<&str>, title: Option<&str>) -> String {
+    let title = title.map(str::trim).filter(|title| !title.is_empty());
+    name.or(title).unwrap_or(DEFAULT_LABEL).to_string()
+}
+
+/// 横の位置に当たるタブの番号. 右端を越えたら, 最後のタブにします.
+///
+/// # Arguments
+///
+/// * `x` - 横の位置.
+/// * `rects` - タブの範囲 (並べた順).
+pub fn index_at(x: f32, rects: &[Rect]) -> usize {
+    rects
+        .iter()
+        .position(|rect| x <= rect.right())
+        .unwrap_or(rects.len().saturating_sub(1))
+}
+
+/// タブの範囲を, 左から順に決めます (多いときは, 幅を縮める).
+///
+/// # Arguments
+///
+/// * `bar` - タブの列の範囲.
+/// * `count` - タブの数.
+pub fn tab_rects(bar: Rect, count: usize) -> Vec<Rect> {
+    // 右端の「+」と「≡」の分を残す
+    let width = ((bar.width() - HEIGHT * 2.0) / count as f32).min(TAB_WIDTH);
+    (0..count)
+        .map(|index| {
+            let left = bar.left() + width * index as f32;
+            Rect::from_min_size(pos2(left, bar.top()), vec2(width, bar.height()))
+        })
+        .collect()
+}
+
+/// 名前を入力している状態.
+#[derive(Debug)]
+struct Rename {
+    id: u64,
+    value: String,
+    /// 入力欄にフォーカスを移したか.
+    focused: bool,
+}
+
+/// タブの列.
+#[derive(Debug, Default)]
+pub struct TabBar {
+    rename: Option<Rename>,
+}
+
+impl TabBar {
+    /// 名前を入力中かどうか (入力中は, キー入力を端末へ送らない).
+    pub fn renaming(&self) -> bool {
+        self.rename.is_some()
+    }
+
+    /// タブの列を描いて, 行う操作を返します.
+    ///
+    /// # Arguments
+    ///
+    /// * `ui` - 描く先.
+    /// * `bar` - タブの列の範囲.
+    /// * `items` - 並べた順のタブ.
+    /// * `active` - 選んでいるタブの番号.
+    pub fn show(&mut self, ui: &mut Ui, bar: Rect, items: &[TabItem], active: u64) -> Vec<Command> {
+        let mut commands = Vec::new();
+        ui.painter().rect_filled(bar, 0.0, BAR);
+        let rects = tab_rects(bar, items.len());
+        for (index, (item, rect)) in items.iter().zip(&rects).enumerate() {
+            let id = Id::unique(("tab", item.id));
+            if item.id == active {
+                ui.painter().rect_filled(*rect, 0.0, ACTIVE);
+            }
+            if self.rename.as_ref().is_some_and(|r| r.id == item.id) {
+                self.edit(ui, *rect, &mut commands);
+                continue;
+            }
+            let response = ui.interact(*rect, id, Sense::CLICK | Sense::DRAG);
+            if response.clicked() {
+                commands.push(Command::SelectTab(item.id));
+            }
+            if let Some(pos) = response.interact_pointer_pos() {
+                let target = index_at(pos.x, &rects);
+                if response.drag_stopped() {
+                    commands.push(Command::MoveTab(item.id, target));
+                } else if response.dragged() && target != index {
+                    ui.painter()
+                        .hline(rects[target].x_range(), bar.bottom() - 1.0, (2.0, TARGET));
+                }
+            }
+            response.context_menu(|ui| {
+                if ui.button("タイトルを設定").clicked() {
+                    self.rename = Some(Rename {
+                        id: item.id,
+                        value: item.label.clone(),
+                        focused: false,
+                    });
+                }
+                if ui.button("タブを閉じる").clicked() {
+                    commands.push(Command::CloseTab(item.id));
+                }
+                let right = egui::Button::new("右のタブを閉じる");
+                if ui.add_enabled(index + 1 < items.len(), right).clicked() {
+                    commands.push(Command::CloseRight(item.id));
+                }
+                let others = egui::Button::new("他のタブを閉じる");
+                if ui.add_enabled(items.len() > 1, others).clicked() {
+                    commands.push(Command::CloseOthers(item.id));
+                }
+            });
+
+            let close = Rect::from_min_max(pos2(rect.right() - HEIGHT, rect.top()), rect.max);
+            let text = Rect::from_min_max(rect.min + vec2(8.0, 0.0), close.left_bottom());
+            ui.painter_at(text).text(
+                text.left_center(),
+                Align2::LEFT_CENTER,
+                &item.label,
+                FontId::proportional(13.0),
+                TEXT,
+            );
+            if button(ui, close, id.with("close"), "×").clicked() {
+                commands.push(Command::CloseTab(item.id));
+            }
+        }
+
+        let end = rects.last().map_or(bar.left(), |rect| rect.right());
+        let square = vec2(HEIGHT, HEIGHT);
+        let new = Rect::from_min_size(pos2(end, bar.top()), square);
+        if button(ui, new, Id::unique("new-tab"), "+").clicked() {
+            commands.push(Command::NewTab);
+        }
+        let menu = Rect::from_min_size(pos2(bar.right() - HEIGHT, bar.top()), square);
+        let response = button(ui, menu, Id::unique("app-menu"), "≡");
+        Popup::menu(&response).show(|ui| {
+            if ui.button("新しいタブ").clicked() {
+                commands.push(Command::NewTab);
+            }
+        });
+        commands
+    }
+
+    /// 名前の入力欄を表示する. Enter か, ほかを押すと決め, Esc でやめる.
+    fn edit(&mut self, ui: &mut Ui, rect: Rect, commands: &mut Vec<Command>) {
+        let Some(rename) = self.rename.as_mut() else {
+            return;
+        };
+        let mut child = ui.new_child(UiBuilder::new().max_rect(rect.shrink(2.0)));
+        let mut output = TextEdit::singleline(&mut rename.value)
+            .desired_width(f32::INFINITY)
+            .show(&mut child);
+        let response = output.response;
+        if !rename.focused {
+            rename.focused = true;
+            response.request_focus();
+            let end = CCursor::new(rename.value.chars().count());
+            let all = CCursorRange::two(CCursor::new(0), end);
+            output.state.cursor.set_char_range(Some(all));
+            output.state.store(ui.ctx(), response.id);
+        } else if response.lost_focus() {
+            if !ui.input(|i| i.key_pressed(Key::Escape)) {
+                commands.push(Command::Rename(rename.id, rename.value.clone()));
+            }
+            self.rename = None;
+        }
+    }
+}
+
+/// フォーカスを受け取らないボタン.
+fn button(ui: &mut Ui, rect: Rect, id: Id, text: &str) -> egui::Response {
+    let response = ui.interact(rect, id, Sense::CLICK);
+    if response.hovered() {
+        ui.painter()
+            .rect_filled(rect.shrink(4.0), 3.0, Color32::from_gray(80));
+    }
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        text,
+        FontId::proportional(16.0),
+        TEXT,
+    );
+    response
+}

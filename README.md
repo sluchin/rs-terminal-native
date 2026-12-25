@@ -6,7 +6,20 @@ WebView を使わず、Rust だけで描画するクロスプラットフォー�
 
 ## 状況
 
-試作の段階です。シェルの起動と、入出力の表示 (色と属性を含む)、日本語入力、スクロールバック、マウスでの選択とコピー、貼り付け (Ctrl+Shift+C / V、macOS は Cmd+Shift+C / V)、`vim` などへのマウスの通知ができます。タブと分割は、まだありません。実装の順序と方式は [TODO.md](TODO.md) にあります。
+試作の段階です。シェルの起動と、入出力の表示 (色と属性を含む)、日本語入力、スクロールバック、マウスでの選択とコピー、貼り付け (Ctrl+Shift+C / V、macOS は Cmd+Shift+C / V)、`vim` などへのマウスの通知、タブと分割ができます。設定ファイル、検索、ログの記録は、まだありません。実装の順序と方式は [TODO.md](TODO.md) にあります。
+
+## キー操作
+
+macOS は、Ctrl の代わりに Cmd を押します。割り当ての変更は、まだできません。
+
+| 操作 | キー |
+|:---|:---|
+| 新しいタブ | Ctrl+Shift+T |
+| いまの画面を閉じる | Ctrl+Shift+W |
+| 左右に分割 / 上下に分割 | Ctrl+Shift+E / Ctrl+Shift+O |
+| 次のタブ / 前のタブ | Ctrl+PageDown / Ctrl+PageUp |
+| タブを右へ / 左へ動かす | Ctrl+Shift+PageDown / Ctrl+Shift+PageUp |
+| コピー / 貼り付け | Ctrl+Shift+C / Ctrl+Shift+V |
 
 ## 実行
 

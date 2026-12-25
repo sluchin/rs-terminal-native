@@ -130,21 +130,33 @@ fn draw_cell(painter: &Painter, c: &Cell, rect: Rect) {
     }
 }
 
+/// 画面を描くときの, 入力との関係.
+#[derive(Debug, Clone, Copy)]
+pub struct Focus {
+    /// キー入力を受ける画面かどうか (そうでなければ, カーソルを薄くする).
+    pub active: bool,
+    /// IME にカーソルの位置を知らせるかどうか.
+    pub ime: bool,
+    /// X11 で動いているかどうか.
+    pub x11: bool,
+}
+
 /// 画面を描いて, IME にカーソルの位置を知らせます.
 ///
 /// # Arguments
 ///
 /// * `ui` - 描く先.
+/// * `area` - 描く範囲.
 /// * `screen` - 表示する内容.
 /// * `preedit` - IME で変換中の文字.
-/// * `x11` - X11 で動いているかどうか.
-pub fn draw(ui: &Ui, screen: &Screen, preedit: &str, x11: bool) {
-    let area = ui.max_rect();
+/// * `focus` - 入力との関係.
+pub fn draw(ui: &Ui, area: Rect, screen: &Screen, preedit: &str, focus: Focus) {
     let cell = cell_size(ui);
     let position = |row: usize, col: usize| -> Pos2 {
         area.min + Vec2::new(col as f32 * cell.x, row as f32 * cell.y)
     };
-    let painter = ui.painter();
+    // 全角の文字が, 隣の画面にはみ出さないようにする
+    let painter = &ui.painter_at(area);
     let background = color(screen.background);
     let foreground = color(Theme::default().foreground);
     painter.rect_filled(area, 0.0, background);
@@ -182,10 +194,15 @@ pub fn draw(ui: &Ui, screen: &Screen, preedit: &str, x11: bool) {
             Stroke::new(1.0, foreground),
         );
     } else if screen.cursor_visible {
+        let cursor_color = if focus.active {
+            foreground
+        } else {
+            foreground.gamma_multiply(0.4)
+        };
         painter.rect_stroke(
             cursor_rect,
             0.0,
-            Stroke::new(1.0, foreground),
+            Stroke::new(1.0, cursor_color),
             StrokeKind::Inside,
         );
     }
@@ -194,11 +211,14 @@ pub fn draw(ui: &Ui, screen: &Screen, preedit: &str, x11: bool) {
         painter.rect_filled(bar, 0.0, foreground.gamma_multiply(0.5));
     }
 
+    if !focus.ime {
+        return;
+    }
     ui.ctx().output_mut(|output| {
         output.ime = Some(IMEOutput {
             purpose: IMEPurpose::Normal,
             rect: area,
-            cursor_rect: ime_rect(cursor_rect, x11),
+            cursor_rect: ime_rect(cursor_rect, focus.x11),
             should_interrupt_composition: false,
         });
     });
