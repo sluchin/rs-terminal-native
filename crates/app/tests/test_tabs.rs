@@ -404,3 +404,80 @@ fn does_not_add_a_pane_whose_shell_cannot_start() {
     s.app.apply(Command::Split(Direction::Row));
     assert_eq!(s.app.layout().panes(), [pane]);
 }
+
+/// 選んでいる画面の, 選択中の文字列.
+fn selected(s: &Screen) -> Option<String> {
+    s.app.session().terminal().selected_text()
+}
+
+#[test]
+fn searches_the_pane() {
+    let mut s =
+        Screen::new("printf 'alpha one\\r\\nAlpha two\\r\\n'; read line; echo got-$line; read x");
+    let pane = s.active_pane();
+    s.until(|s, _| s.size(pane).1.contains("two"));
+    let typed = |s: &mut Screen, text: &str| {
+        s.frame(vec![Event::Text(text.to_string())]);
+        s.frame(Vec::new());
+    };
+    s.key(Key::F, shift());
+    s.frame(Vec::new());
+    typed(&mut s, "alpha");
+    assert_eq!(selected(&s).as_deref(), Some("alpha"));
+    s.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(selected(&s).as_deref(), Some("Alpha"));
+    s.key(Key::Enter, Modifiers::SHIFT);
+    s.frame(Vec::new());
+
+    // 入力欄の上のボタン
+    let button = |index: f32| pos2(WIDTH - HEIGHT * (5.0 - index) + HEIGHT / 2.0, HEIGHT * 1.5);
+    s.click(button(3.0));
+    assert_eq!(selected(&s).as_deref(), Some("Alpha"));
+    s.click(button(2.0));
+    assert_eq!(selected(&s).as_deref(), Some("alpha"));
+    s.click(button(0.0));
+    s.click(button(0.0));
+    s.click(button(1.0));
+    typed(&mut s, "(");
+    assert_eq!(selected(&s).as_deref(), Some("alpha"));
+
+    // コピーのキーは, 入力欄が受けている間も効く
+    s.frame(vec![Event::Key {
+        key: Key::C,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: shift(),
+    }]);
+    // 入力欄の上の操作は, 端末に届かない
+    s.click(pos2(WIDTH - 200.0, HEIGHT * 1.5));
+    assert!(selected(&s).is_some());
+    s.frame(vec![
+        Event::PointerMoved(button(0.0)),
+        Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: vec2(0.0, 1.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: Modifiers::NONE,
+            source: egui::MouseWheelSource::Wheel,
+        },
+    ]);
+
+    // Esc で閉じる. Esc と入力欄の文字は, 端末に届かない
+    s.key(Key::Escape, Modifiers::NONE);
+    s.frame(Vec::new());
+    typed(&mut s, "ok");
+    s.key(Key::Enter, Modifiers::NONE);
+    s.until(|s, _| s.size(pane).1.contains("got-ok"));
+}
+
+#[test]
+fn opens_the_search_from_the_menu() {
+    let mut s = Screen::new("read line");
+    s.right_click(pos2(300.0, 300.0));
+    s.choose("検索");
+    s.frame(Vec::new());
+    assert!(s.find("Aa").is_some());
+    s.click(pos2(WIDTH - HEIGHT / 2.0, HEIGHT * 1.5));
+    assert!(s.find("Aa").is_none());
+}

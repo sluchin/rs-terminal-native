@@ -13,6 +13,8 @@ pub enum Action {
     Copy,
     /// クリップボードの文字列を貼り付ける.
     Paste,
+    /// 検索の入力欄を開く.
+    Find,
 }
 
 /// 割り当てた 1 つのキー.
@@ -126,7 +128,6 @@ impl Keymap {
     /// 設定から作ります. 空の割り当ては外し, 解釈できないものと重複は, 外して理由を返します.
     pub fn build(bindings: &Keybindings) -> (Self, Vec<String>) {
         let layout = Action::Layout;
-        // 検索 (`find`) は, 機能を作るときに足す
         let all = [
             ("newTab", &bindings.new_tab, layout(Command::NewTab)),
             (
@@ -156,6 +157,7 @@ impl Keymap {
                 &bindings.move_tab_prev,
                 layout(Command::MoveActive(-1)),
             ),
+            ("find", &bindings.find, Action::Find),
             ("copy", &bindings.copy, Action::Copy),
             ("paste", &bindings.paste, Action::Paste),
         ];
