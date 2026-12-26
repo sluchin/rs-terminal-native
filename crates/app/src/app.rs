@@ -139,21 +139,19 @@ impl Pane {
 
     /// マウスによる操作を行う.
     fn act(&mut self, context: &egui::Context, action: Action) {
-        if let Action::Report(data) = &action {
-            self.session.terminal().clear_selection();
-            report(self.session.write(data));
-            return;
-        }
-        let mut terminal = self.session.terminal();
         match action {
-            Action::Start(position, unit) => terminal.start_selection(position, unit),
-            Action::Extend(position) => terminal.extend_selection(position),
-            Action::Scroll(scroll) => terminal.scroll(scroll),
-            // 上で処理した
-            Action::Report(_) => {}
+            Action::Report(data) => {
+                self.session.terminal().clear_selection();
+                report(self.session.write(&data));
+            }
+            Action::Start(position, unit) => {
+                self.session.terminal().start_selection(position, unit);
+            }
+            Action::Extend(position) => self.session.terminal().extend_selection(position),
+            Action::Scroll(scroll) => self.session.terminal().scroll(scroll),
             Action::Finish => {
                 // X11 と Wayland では, 中クリックで貼り付けられるようになる
-                if let Some(text) = terminal.selected_text() {
+                if let Some(text) = self.session.terminal().selected_text() {
                     context.output_mut(|output| {
                         output
                             .commands
@@ -560,36 +558,43 @@ impl App {
             ratio,
         })
     }
+}
 
-    /// 画面の右クリックのメニュー.
-    fn context_menu(&mut self, ui: &mut egui::Ui, id: u64, rect: Rect, reports: bool) {
-        let Some(pane) = self.panes.get_mut(&id) else {
-            return;
-        };
-        let response = ui.interact(rect, Id::unique(("pane", id)), Sense::CLICK);
-        // プログラムがマウスを要求している間の右クリックは, プログラムへ送る
-        if reports && !response.context_menu_opened() {
-            return;
+/// 画面の右クリックのメニュー.
+///
+/// # Arguments
+///
+/// * `reports` - プログラムがマウスを要求しているかどうか.
+fn context_menu(
+    ui: &mut egui::Ui,
+    pane: &mut Pane,
+    language: Language,
+    id: u64,
+    rect: Rect,
+    reports: bool,
+) {
+    let response = ui.interact(rect, Id::unique(("pane", id)), Sense::CLICK);
+    // プログラムがマウスを要求している間の右クリックは, プログラムへ送る
+    if reports && !response.context_menu_opened() {
+        return;
+    }
+    let mut find = false;
+    response.context_menu(|ui| {
+        let selected = pane.session.terminal().selected_text();
+        let copy = egui::Button::new(language.pick("コピー", "Copy"));
+        if ui.add_enabled(selected.is_some(), copy).clicked() {
+            ui.ctx().copy_text(selected.unwrap_or_default());
         }
-        let mut find = false;
-        response.context_menu(|ui| {
-            let selected = pane.session.terminal().selected_text();
-            let language = self.settings.language;
-            let copy = egui::Button::new(language.pick("コピー", "Copy"));
-            if ui.add_enabled(selected.is_some(), copy).clicked() {
-                ui.ctx().copy_text(selected.unwrap_or_default());
-            }
-            if ui.button(language.pick("貼り付け", "Paste")).clicked() {
-                ui.ctx()
-                    .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
-            }
-            if ui.button(language.pick("検索", "Search")).clicked() {
-                find = true;
-            }
-        });
-        if find {
-            pane.search.open();
+        if ui.button(language.pick("貼り付け", "Paste")).clicked() {
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
         }
+        if ui.button(language.pick("検索", "Search")).clicked() {
+            find = true;
+        }
+    });
+    if find {
+        pane.search.open();
     }
 }
 
@@ -690,69 +695,68 @@ impl eframe::App for App {
                 commands.push(Command::SelectPane(id));
             }
 
-            let Some(pane) = self.panes.get_mut(&id) else {
-                continue;
-            };
-            let size = view::grid_size(rect.size(), cell);
-            report(pane.session.resize(size));
-            let modes = pane.session.terminal().modes();
-            let actions = pane.input.translate(&routed, modifiers, modes, cell.y);
-            commands.extend(actions.commands);
-            for scroll in actions.scrolls {
-                pane.session.terminal().scroll(scroll);
-            }
-            let grid = Grid {
-                area: rect,
-                cell,
-                size,
-            };
-            for action in pane.mouse.translate(&routed, time, grid, modifiers, modes) {
-                pane.act(ui.ctx(), action);
-            }
-            if actions.wheel != 0 {
-                let data = pane.mouse.wheel(actions.wheel, grid, modifiers, modes);
-                report(pane.session.write(&data));
-            }
-            if pane.mouse.dragging() {
-                // マウスを動かさなくても, 画面の外へのドラッグで移動を続ける
-                ui.ctx()
-                    .request_repaint_after_secs(AUTO_SCROLL_INTERVAL as f32);
-            }
-            if actions.copy {
-                if let Some(text) = pane.session.terminal().selected_text() {
-                    ui.ctx().copy_text(text);
-                }
-            }
-            if actions.paste {
-                ui.ctx()
-                    .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
-            }
-            if actions.find {
-                pane.search.open();
-            }
-            if !actions.data.is_empty() {
-                log::debug!("send: {:?}", actions.data);
-                pane.session.terminal().clear_selection();
-                report(pane.session.write(&actions.data));
-            }
-
-            let screen = pane.session.terminal().screen(self.theme);
-            let focus = view::Focus {
-                active: is_active,
-                // 名前と検索の入力中は, IME を入力欄が使う
-                ime: is_active && !self.about && !self.tabbar.renaming() && !searching,
-                x11: self.x11,
-                font_size,
-            };
-            view::draw(ui, rect, &screen, &pane.input.preedit, focus);
-            self.context_menu(ui, id, rect, modes.mouse.is_some() && !modifiers.shift);
             if let Some(pane) = self.panes.get_mut(&id) {
+                let size = view::grid_size(rect.size(), cell);
+                report(pane.session.resize(size));
+                let modes = pane.session.terminal().modes();
+                let actions = pane.input.translate(&routed, modifiers, modes, cell.y);
+                commands.extend(actions.commands);
+                for scroll in actions.scrolls {
+                    pane.session.terminal().scroll(scroll);
+                }
+                let grid = Grid {
+                    area: rect,
+                    cell,
+                    size,
+                };
+                for action in pane.mouse.translate(&routed, time, grid, modifiers, modes) {
+                    pane.act(ui.ctx(), action);
+                }
+                if actions.wheel != 0 {
+                    let data = pane.mouse.wheel(actions.wheel, grid, modifiers, modes);
+                    report(pane.session.write(&data));
+                }
+                if pane.mouse.dragging() {
+                    // マウスを動かさなくても, 画面の外へのドラッグで移動を続ける
+                    ui.ctx()
+                        .request_repaint_after_secs(AUTO_SCROLL_INTERVAL as f32);
+                }
+                if actions.copy {
+                    if let Some(text) = pane.session.terminal().selected_text() {
+                        ui.ctx().copy_text(text);
+                    }
+                }
+                if actions.paste {
+                    ui.ctx()
+                        .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                }
+                if actions.find {
+                    pane.search.open();
+                }
+                if !actions.data.is_empty() {
+                    log::debug!("send: {:?}", actions.data);
+                    pane.session.terminal().clear_selection();
+                    report(pane.session.write(&actions.data));
+                }
+
+                let screen = pane.session.terminal().screen(self.theme);
+                let focus = view::Focus {
+                    active: is_active,
+                    // 名前と検索の入力中は, IME を入力欄が使う
+                    ime: is_active && !self.about && !self.tabbar.renaming() && !searching,
+                    x11: self.x11,
+                    font_size,
+                };
+                view::draw(ui, rect, &screen, &pane.input.preedit, focus);
+                let reports = modes.mouse.is_some() && !modifiers.shift;
+                context_menu(ui, pane, self.settings.language, id, rect, reports);
                 let mut terminal = pane.session.terminal();
                 pane.search.show(ui, id, rect, &mut terminal);
-            }
-            if split && is_active {
-                ui.painter()
-                    .rect_stroke(rect, 0.0, (1.0, ACTIVE_COLOR), StrokeKind::Inside);
+                drop(terminal);
+                if split && is_active {
+                    ui.painter()
+                        .rect_stroke(rect, 0.0, (1.0, ACTIVE_COLOR), StrokeKind::Inside);
+                }
             }
         }
         for divider in &arrangement.dividers {

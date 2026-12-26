@@ -93,12 +93,15 @@ impl Input {
                     .action(physical_key.unwrap_or(*key), *modifiers)
                     .is_some() =>
                 {
-                    match self.keymap.action(physical_key.unwrap_or(*key), *modifiers) {
-                        Some(Action::Layout(command)) => actions.commands.push(command.clone()),
-                        Some(Action::Copy) => actions.copy = true,
-                        Some(Action::Paste) => actions.paste = true,
-                        Some(Action::Find) => actions.find = true,
-                        None => {}
+                    if let Some(action) =
+                        self.keymap.action(physical_key.unwrap_or(*key), *modifiers)
+                    {
+                        match action {
+                            Action::Layout(command) => actions.commands.push(command.clone()),
+                            Action::Copy => actions.copy = true,
+                            Action::Paste => actions.paste = true,
+                            Action::Find => actions.find = true,
+                        }
                     }
                 }
                 Event::Key {
