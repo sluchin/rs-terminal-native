@@ -10,6 +10,7 @@ use alacritty_terminal::term::cell::{self, Flags};
 use alacritty_terminal::term::color::Colors;
 use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::vte::ansi::{Color, NamedColor, Processor};
+use alacritty_terminal::vte::ansi::{CursorShape as AnsiCursorShape, CursorStyle};
 
 use crate::colors::{dim, resolve, Rgb, Theme};
 use crate::mouse_report::{Format, Tracking};
@@ -141,6 +142,18 @@ pub enum Underline {
     Double,
 }
 
+/// プログラムが指定するカーソルの形.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum CursorShape {
+    /// 文字全体を塗る.
+    #[default]
+    Block,
+    /// 下線.
+    Underline,
+    /// 文字の左の縦線.
+    Beam,
+}
+
 /// 画面に表示する内容.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Screen {
@@ -154,6 +167,10 @@ pub struct Screen {
     pub cursor: (usize, usize),
     /// カーソルを表示するかどうか.
     pub cursor_visible: bool,
+    /// カーソルの形.
+    pub cursor_shape: CursorShape,
+    /// カーソルが点滅するかどうか.
+    pub cursor_blinking: bool,
     /// 表示している行数.
     pub rows: usize,
     /// 履歴の行数.
@@ -180,6 +197,11 @@ const SCROLLBACK: usize = 10_000;
 /// 端末の動作の設定.
 fn config(scrollback: usize) -> Config {
     Config {
+        // rs-terminal に合わせて, 指定が無ければ点滅する塊にする
+        default_cursor_style: CursorStyle {
+            shape: AnsiCursorShape::Block,
+            blinking: true,
+        },
         scrolling_history: scrollback,
         semantic_escape_chars: WORD_SEPARATORS.to_string(),
         ..Config::default()
@@ -392,6 +414,12 @@ impl Terminal {
             ),
             cells,
             cursor: (cursor_row, cursor.column.0),
+            cursor_shape: match content.cursor.shape {
+                AnsiCursorShape::Underline => CursorShape::Underline,
+                AnsiCursorShape::Beam => CursorShape::Beam,
+                _ => CursorShape::Block,
+            },
+            cursor_blinking: self.term.cursor_style().blinking,
             // さかのぼって, 画面の下に外れたカーソルは, 表示しない
             cursor_visible: content.mode.contains(TermMode::SHOW_CURSOR) && cursor_row < rows,
             rows,

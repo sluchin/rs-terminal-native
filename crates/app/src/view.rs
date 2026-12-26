@@ -1,18 +1,26 @@
 //! 端末の画面を描きます.
 
+use std::time::Duration;
+
 use eframe::egui::output::IMEOutput;
 use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::{
-    Color32, FontId, IMEPurpose, Painter, Pos2, Rect, Stroke, StrokeKind, Ui, Vec2,
+    Color32, Event, FontId, IMEPurpose, Id, Painter, Pos2, Rect, Stroke, StrokeKind, Ui, Vec2,
 };
 use rs_terminal_native_core::colors::Rgb;
-use rs_terminal_native_core::terminal::{Cell, Screen, Size, Underline};
+use rs_terminal_native_core::terminal::{Cell, CursorShape, Screen, Size, Underline};
 
 /// 太字にするために, ずらして重ねる幅.
 const BOLD_OFFSET: f32 = 0.6;
 
 /// 選んでいる範囲に重ねる色 (白の 30%).
 const SELECTION: Color32 = Color32::from_rgba_premultiplied(77, 77, 77, 77);
+/// カーソルの色.
+const CURSOR: Color32 = Color32::WHITE;
+/// カーソルが点滅する間隔 (秒). rs-terminal (xterm.js) に合わせる.
+const BLINK_SECONDS: f64 = 0.6;
+/// 下線と縦線のカーソルの太さ.
+const CURSOR_LINE: f32 = 2.0;
 /// 表示している位置を示す帯の幅.
 const SCROLLBAR_WIDTH: f32 = 4.0;
 /// 表示している位置を示す帯の, 最小の高さ.
@@ -129,12 +137,37 @@ fn draw_cell(painter: &Painter, c: &Cell, rect: Rect, font_size: f32) {
     }
 }
 
+/// 点滅するカーソルを, 今は表示するかどうか. 次に切り替わる時刻に, 描き直しを予約します.
+///
+/// 入力したときと, カーソルが動いたときは, 表示する状態から数え直します.
+fn blink(ui: &Ui, position: (usize, usize)) -> bool {
+    let (now, typed) = ui.input(|input| {
+        let typed = input
+            .events
+            .iter()
+            .any(|e| matches!(e, Event::Key { .. } | Event::Text(_) | Event::Ime(_)));
+        (input.time, typed)
+    });
+    let start = ui.data_mut(|data| {
+        let state = data.get_temp_mut_or(Id::unique("cursor_blink"), (position, now));
+        if typed || state.0 != position {
+            *state = (position, now);
+        }
+        state.1
+    });
+    let phases = (now - start) / BLINK_SECONDS;
+    let rest = (1.0 - phases.fract()) * BLINK_SECONDS;
+    ui.ctx()
+        .request_repaint_after(Duration::from_secs_f64(rest));
+    (phases as u64).is_multiple_of(2)
+}
+
 /// 画面を描くときの, 入力との関係.
 #[derive(Debug, Clone, Copy)]
 pub struct Focus {
     /// キー入力を受ける画面かどうか (そうでなければ, カーソルを薄くする).
     pub active: bool,
-    /// IME にカーソルの位置を知らせるかどうか.
+    /// IME にカーソルの位置を知らせるかどうか (端末が入力を受けているときだけ).
     pub ime: bool,
     /// X11 で動いているかどうか.
     pub x11: bool,
@@ -195,17 +228,46 @@ pub fn draw(ui: &Ui, area: Rect, screen: &Screen, preedit: &str, focus: Focus) {
             Stroke::new(1.0, foreground),
         );
     } else if screen.cursor_visible {
-        let cursor_color = if focus.active {
-            foreground
+        let under = screen
+            .cells
+            .iter()
+            .find(|c| (c.row, c.col) == screen.cursor);
+        let block = under.map_or(cursor_rect, rect);
+        if focus.ime && ui.input(|input| input.focused) {
+            if !screen.cursor_blinking || blink(ui, screen.cursor) {
+                match screen.cursor_shape {
+                    CursorShape::Block => {
+                        painter.rect_filled(block, 0.0, CURSOR);
+                        // 下の文字は, 背景の色で描き直す
+                        if let Some(c) = under {
+                            let inverted = Cell {
+                                fg: screen.background,
+                                ..c.clone()
+                            };
+                            draw_cell(painter, &inverted, block, focus.font_size);
+                        }
+                    }
+                    CursorShape::Underline => {
+                        let top = Pos2::new(block.left(), block.bottom() - CURSOR_LINE);
+                        let line = Rect::from_min_max(top, block.max);
+                        painter.rect_filled(line, 0.0, CURSOR);
+                    }
+                    CursorShape::Beam => {
+                        let size = Vec2::new(CURSOR_LINE, block.height());
+                        let line = Rect::from_min_size(block.min, size);
+                        painter.rect_filled(line, 0.0, CURSOR);
+                    }
+                }
+            }
         } else {
-            foreground.gamma_multiply(0.4)
-        };
-        painter.rect_stroke(
-            cursor_rect,
-            0.0,
-            Stroke::new(1.0, cursor_color),
-            StrokeKind::Inside,
-        );
+            // 入力を受けていないときは, 点滅しない枠にする
+            let color = if focus.active {
+                CURSOR
+            } else {
+                CURSOR.gamma_multiply(0.4)
+            };
+            painter.rect_stroke(block, 0.0, Stroke::new(1.0, color), StrokeKind::Inside);
+        }
     }
 
     if let Some(bar) = scrollbar_rect(area, screen) {

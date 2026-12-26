@@ -89,3 +89,94 @@ fn shows_the_position_only_while_scrolled_back() {
     });
     output.textures_delta.clear();
 }
+
+/// 指定の時刻に画面を描いて, 塗りと枠のカーソルの有無を返します.
+fn cursor_shapes(
+    context: &egui::Context,
+    screen: &Screen,
+    time: f64,
+    events: Vec<egui::Event>,
+    focused: bool,
+) -> (bool, bool) {
+    let input = egui::RawInput {
+        time: Some(time),
+        events,
+        focused,
+        ..Default::default()
+    };
+    let mut output = context.run_ui(input, |ui| {
+        let focus = Focus {
+            active: true,
+            ime: true,
+            x11: false,
+            font_size: 15.0,
+        };
+        draw(ui, ui.max_rect(), screen, "", focus);
+    });
+    output.textures_delta.clear();
+    let white = egui::Color32::WHITE;
+    let rects = output.shapes.iter().filter_map(|s| match &s.shape {
+        egui::Shape::Rect(rect) => Some(rect),
+        _ => None,
+    });
+    let filled = rects.clone().any(|r| r.fill == white);
+    let outlined = rects.clone().any(|r| r.stroke.color == white);
+    (filled, outlined)
+}
+
+#[test]
+fn blinks_the_cursor_while_the_terminal_has_the_input() {
+    let mut terminal = Terminal::new(Size { cols: 20, rows: 3 });
+    terminal.advance("漢\r".as_bytes());
+    let screen = terminal.screen(Theme::default());
+    let context = egui::Context::default();
+    let shapes = |time, events, focused| cursor_shapes(&context, &screen, time, events, focused);
+    assert_eq!(shapes(0.0, vec![], true), (true, false));
+    assert_eq!(shapes(0.7, vec![], true), (false, false));
+    assert_eq!(shapes(1.3, vec![], true), (true, false));
+    // 入力すると, 表示する状態から数え直す
+    let typed = vec![egui::Event::Text("a".into())];
+    assert_eq!(shapes(1.9, typed, true), (true, false));
+    // ウィンドウがフォーカスを失うと, 枠にする
+    assert_eq!(shapes(2.6, vec![], false), (false, true));
+}
+
+/// 画面を描いて, 白で塗った範囲の大きさを返します.
+fn cursor_size(context: &egui::Context, screen: &Screen, time: f64) -> Option<egui::Vec2> {
+    let input = egui::RawInput {
+        time: Some(time),
+        focused: true,
+        ..Default::default()
+    };
+    let mut output = context.run_ui(input, |ui| {
+        let focus = Focus {
+            active: true,
+            ime: true,
+            x11: false,
+            font_size: 15.0,
+        };
+        draw(ui, ui.max_rect(), screen, "", focus);
+    });
+    output.textures_delta.clear();
+    output.shapes.iter().find_map(|s| match &s.shape {
+        egui::Shape::Rect(r) if r.fill == egui::Color32::WHITE => Some(r.rect.size()),
+        _ => None,
+    })
+}
+
+#[test]
+fn draws_the_cursor_shape_the_program_asks_for() {
+    let mut terminal = Terminal::new(Size { cols: 20, rows: 3 });
+    let context = egui::Context::default();
+    let mut size = |sequence: &str, time| {
+        terminal.advance(sequence.as_bytes());
+        cursor_size(&context, &terminal.screen(Theme::default()), time)
+    };
+    let block = size("", 0.0).unwrap();
+    // 点滅しない縦線と下線は, 時刻が進んでも表示する
+    assert_eq!(size("\x1b[6 q", 0.7), Some(vec2(2.0, block.y)));
+    assert_eq!(size("\x1b[4 q", 0.7), Some(vec2(block.x, 2.0)));
+    // 点滅する形は, 消える時間がある. 0 は, 最初の形に戻す
+    assert_eq!(size("\x1b[5 q", 0.7), None);
+    assert_eq!(size("\x1b[0 q", 1.3), Some(block));
+}
