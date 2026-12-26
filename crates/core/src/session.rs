@@ -25,6 +25,24 @@ pub fn login_shell() -> Shell {
     }
 }
 
+/// macOS 向けに, シェルの起動の仕方を直します.
+///
+/// Finder から起動したアプリは, ターミナルで決まる環境変数を持たないので, ログインシェルにして
+/// `PATH` を設定させ, ロケールが無ければ文字コードを UTF-8 にします.
+///
+/// # Arguments
+///
+/// * `has_locale` - 文字コードを決める環境変数 (`LC_ALL`, `LC_CTYPE`, `LANG`) があるかどうか.
+pub fn macos_shell(mut shell: Shell, has_locale: bool) -> Shell {
+    shell.args.push("-l".to_string());
+    if !has_locale {
+        shell
+            .env
+            .push(("LC_CTYPE".to_string(), "UTF-8".to_string()));
+    }
+    shell
+}
+
 /// 記録中なら, 出力を書きます. 書けなかったときは, 記録をやめます.
 fn record(log: &Mutex<Option<SessionLog>>, text: &str) {
     let mut slot = lock(log);

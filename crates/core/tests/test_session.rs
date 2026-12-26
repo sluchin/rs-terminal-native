@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use rs_pty::shell::Shell;
 use rs_terminal_native_core::colors::Theme;
-use rs_terminal_native_core::session::{login_shell, Session};
+use rs_terminal_native_core::session::{login_shell, macos_shell, Session};
 use rs_terminal_native_core::session_log::{open_log_file, SessionLog};
 use rs_terminal_native_core::terminal::Size;
 
@@ -114,4 +114,13 @@ fn stops_recording_when_the_log_cannot_be_written() {
     session.write("\r").unwrap();
     wait(&changed, || text(&session).contains("shown"));
     assert!(!session.logging());
+}
+
+#[test]
+fn starts_a_login_shell_with_utf8_on_macos() {
+    let shell = macos_shell(login_shell(), false);
+    assert_eq!(shell.args, ["-l"]);
+    assert_eq!(shell.env, [("LC_CTYPE".to_string(), "UTF-8".to_string())]);
+    // ロケールがあれば, 変えない
+    assert!(macos_shell(login_shell(), true).env.is_empty());
 }
