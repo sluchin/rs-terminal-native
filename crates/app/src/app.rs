@@ -16,6 +16,7 @@ use rs_terminal_native_core::session::Session;
 use rs_terminal_native_core::session_log::{self, SessionLog};
 use rs_terminal_native_core::terminal::Size;
 
+use crate::about;
 use crate::fonts;
 use crate::input::Input;
 use crate::keymap::Keymap;
@@ -190,6 +191,8 @@ pub struct App {
     layout: Layout,
     panes: HashMap<u64, Pane>,
     tabbar: TabBar,
+    /// 「〜について」を出しているか.
+    about: bool,
     title: String,
     x11: bool,
 }
@@ -251,6 +254,7 @@ impl App {
             layout: Layout::default(),
             panes: HashMap::new(),
             tabbar: TabBar::default(),
+            about: false,
             title: String::new(),
             x11,
         };
@@ -627,7 +631,7 @@ impl eframe::App for App {
             }
         }
         // メニューや入力欄が開いている間は, 端末を操作しない
-        let captured = self.tabbar.renaming() || egui::Popup::is_any_open(ui.ctx());
+        let captured = self.about || self.tabbar.renaming() || egui::Popup::is_any_open(ui.ctx());
 
         let items = self.tab_items();
         let tab = self.layout.active_tab();
@@ -736,7 +740,7 @@ impl eframe::App for App {
             let focus = view::Focus {
                 active: is_active,
                 // 名前と検索の入力中は, IME を入力欄が使う
-                ime: is_active && !self.tabbar.renaming() && !searching,
+                ime: is_active && !self.about && !self.tabbar.renaming() && !searching,
                 x11: self.x11,
                 font_size,
             };
@@ -768,6 +772,11 @@ impl eframe::App for App {
         }
         for command in commands {
             self.apply(command);
+        }
+        self.about |= self.tabbar.take_about_request();
+        if self.about && about::show(ui.ctx(), self.settings.language) {
+            self.about = false;
+            self.context.request_repaint();
         }
     }
 }

@@ -2,6 +2,7 @@
 //!
 //! 端末のキー入力を奪わないように, タブとボタンはキーボードのフォーカスを受け取らない.
 
+use crate::about::NAME;
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::{
     self, pos2, vec2, Align2, Color32, FontId, Id, Key, Popup, Rect, Sense, TextEdit, Ui, UiBuilder,
@@ -92,6 +93,8 @@ pub struct TabBar {
     window_requested: bool,
     /// 右クリックのメニューで, 新しいタブに選んだシェル.
     shell_requested: Option<String>,
+    /// 「≡」のメニューで, 「〜について」を選んだか.
+    about_requested: bool,
 }
 
 impl TabBar {
@@ -113,6 +116,11 @@ impl TabBar {
     /// 新しいタブに使うシェルが選ばれていたら返して, 忘れます.
     pub fn take_shell_request(&mut self) -> Option<String> {
         self.shell_requested.take()
+    }
+
+    /// 「〜について」が選ばれていたら `true` を返して, 忘れます.
+    pub fn take_about_request(&mut self) -> bool {
+        std::mem::take(&mut self.about_requested)
     }
 
     /// タブの列を描いて, 行う操作を返します.
@@ -233,6 +241,10 @@ impl TabBar {
             };
             if ui.button(log).clicked() {
                 self.log_toggled = true;
+            }
+            let about = language.pick(format!("{NAME} について"), format!("About {NAME}"));
+            if ui.button(about).clicked() {
+                self.about_requested = true;
             }
         });
         commands
