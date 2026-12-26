@@ -209,7 +209,7 @@ fn reports_the_mouse_to_the_program() {
     let context = egui::Context::default();
     // クリックとホイールの通知を要求して, 届いたバイト数を数える
     let script = "stty raw -echo; printf '\\033[?1000h\\033[?1006hready'; \
-                  n=$(head -c 28 | wc -c); printf len=$n; read line";
+                  n=$(head -c 28 | wc -c); printf len=%s $n; read line";
     let mut app = App::new(context.clone(), &sh(script), false).unwrap();
     frames_until(&context, &mut app, |app, _| text(app).contains("ready"));
     let button = |pressed| Event::PointerButton {
