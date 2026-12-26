@@ -6,6 +6,7 @@ use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::{
     self, pos2, vec2, Align2, Color32, FontId, Id, Key, Popup, Rect, Sense, TextEdit, Ui, UiBuilder,
 };
+use rs_pty::shell::ShellChoice;
 use rs_terminal_native_core::layout::Command;
 
 /// タブの列の高さ.
@@ -86,6 +87,8 @@ pub struct TabBar {
     log_toggled: bool,
     /// 「≡」のメニューで, 新しいウィンドウを選んだか.
     window_requested: bool,
+    /// 右クリックのメニューで, 新しいタブに選んだシェル.
+    shell_requested: Option<String>,
 }
 
 impl TabBar {
@@ -104,6 +107,11 @@ impl TabBar {
         std::mem::take(&mut self.window_requested)
     }
 
+    /// 新しいタブに使うシェルが選ばれていたら返して, 忘れます.
+    pub fn take_shell_request(&mut self) -> Option<String> {
+        self.shell_requested.take()
+    }
+
     /// タブの列を描いて, 行う操作を返します.
     ///
     /// # Arguments
@@ -113,6 +121,7 @@ impl TabBar {
     /// * `items` - 並べた順のタブ.
     /// * `active` - 選んでいるタブの番号.
     /// * `logging` - 選んでいる画面の出力を記録中か.
+    /// * `shells` - 新しいタブで選べるシェル. 空なら, 出さない.
     pub fn show(
         &mut self,
         ui: &mut Ui,
@@ -120,6 +129,7 @@ impl TabBar {
         items: &[TabItem],
         active: u64,
         logging: bool,
+        shells: &[ShellChoice],
     ) -> Vec<Command> {
         let mut commands = Vec::new();
         ui.painter().rect_filled(bar, 0.0, BAR);
@@ -165,6 +175,7 @@ impl TabBar {
                 if ui.add_enabled(items.len() > 1, others).clicked() {
                     commands.push(Command::CloseOthers(item.id));
                 }
+                self.shell_items(ui, shells);
             });
 
             let close = Rect::from_min_max(pos2(rect.right() - HEIGHT, rect.top()), rect.max);
@@ -184,8 +195,12 @@ impl TabBar {
         let end = rects.last().map_or(bar.left(), |rect| rect.right());
         let square = vec2(HEIGHT, HEIGHT);
         let new = Rect::from_min_size(pos2(end, bar.top()), square);
-        if button(ui, new, Id::unique("new-tab"), "+").clicked() {
+        let response = button(ui, new, Id::unique("new-tab"), "+");
+        if response.clicked() {
             commands.push(Command::NewTab);
+        }
+        if !shells.is_empty() {
+            response.context_menu(|ui| self.shell_items(ui, shells));
         }
         let menu = Rect::from_min_size(pos2(bar.right() - HEIGHT, bar.top()), square);
         let response = button(ui, menu, Id::unique("app-menu"), "≡");
@@ -206,6 +221,15 @@ impl TabBar {
             }
         });
         commands
+    }
+
+    /// 右クリックのメニューに, シェルを選んで新しいタブを開く項目を出す.
+    fn shell_items(&mut self, ui: &mut Ui, shells: &[ShellChoice]) {
+        for shell in shells {
+            if ui.button(format!("{} で新しいタブ", shell.label)).clicked() {
+                self.shell_requested = Some(shell.value.clone());
+            }
+        }
     }
 
     /// 名前の入力欄を表示する. Enter か, ほかを押すと決め, Esc でやめる.

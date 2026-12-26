@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use rs_pty::shell::Shell;
+use rs_pty::shell::{MingwShell, Shell};
 use rs_terminal_native_core::colors::Rgb;
 use rs_terminal_native_core::config::{default_path, load, Config};
 
@@ -57,12 +57,12 @@ fn chooses_the_shell_and_the_directory() {
         env: Vec::new(),
     };
     let mut config = Config::default();
-    assert_eq!(config.shell(&default).args, ["-l"]);
+    assert_eq!(config.shell(&default, &[]).unwrap().args, ["-l"]);
     config.shell = Some("zsh".to_string());
-    let shell = config.shell(&default);
+    let shell = config.shell(&default, &[]).unwrap();
     assert_eq!((shell.program.as_str(), shell.args.len()), ("zsh", 0));
     config.shell_args = vec!["-i".to_string()];
-    assert_eq!(config.shell(&default).args, ["-i"]);
+    assert_eq!(config.shell(&default, &[]).unwrap().args, ["-i"]);
 
     let home = directory("home");
     std::fs::create_dir_all(home.join("work")).unwrap();
@@ -84,4 +84,29 @@ fn chooses_the_shell_and_the_directory() {
     assert_eq!(choose(Some("/nonexistent"), some.clone()), some);
     assert_eq!(choose(Some("~/work"), None), None);
     std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn resolves_the_names_of_mingw_shells() {
+    let default = Shell {
+        program: "cmd.exe".to_string(),
+        args: Vec::new(),
+        env: Vec::new(),
+    };
+    let mingw = [MingwShell {
+        name: "ucrt64",
+        bash: "/msys64/usr/bin/bash.exe".into(),
+        msystem: Some("UCRT64"),
+    }];
+    let config = Config {
+        shell: Some("UCRT64".to_string()),
+        ..Config::default()
+    };
+    let shell = config.shell(&default, &mingw).unwrap();
+    assert_eq!(shell.program, "/msys64/usr/bin/bash.exe");
+    assert_eq!(shell.args, ["--login", "-i"]);
+    assert!(shell
+        .env
+        .contains(&("MSYSTEM".to_string(), "UCRT64".to_string())));
+    assert!(config.shell(&default, &[]).is_err());
 }

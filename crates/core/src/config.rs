@@ -6,7 +6,7 @@
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use rs_pty::shell::Shell;
+use rs_pty::shell::{resolve, MingwShell, Shell, MINGW_NAMES};
 use serde::Deserialize;
 
 use crate::colors::{Rgb, Theme};
@@ -140,21 +140,29 @@ impl Config {
         (theme, errors)
     }
 
-    /// 起動するシェル.
+    /// 起動するシェル. 設定の `shell` が `msys2` などの名前なら, 見つかった MinGW 系の `bash` にします.
     ///
     /// # Arguments
     ///
     /// * `default` - 設定が無いときのシェル.
-    pub fn shell(&self, default: &Shell) -> Shell {
+    /// * `mingw` - 見つかった MinGW 系の `bash`.
+    ///
+    /// # Errors
+    ///
+    /// MinGW 系の名前なのに, 見つからないとき.
+    pub fn shell(&self, default: &Shell, mingw: &[MingwShell]) -> Result<Shell, String> {
         let mut shell = default.clone();
         if let Some(program) = &self.shell {
+            if MINGW_NAMES.contains(&program.to_ascii_lowercase().as_str()) {
+                return resolve(Some(program), &self.shell_args, mingw, &default.program);
+            }
             shell.program.clone_from(program);
             shell.args.clear();
         }
         if !self.shell_args.is_empty() {
             shell.args.clone_from(&self.shell_args);
         }
-        shell
+        Ok(shell)
     }
 
     /// シェルを起動するディレクトリ. 設定の先頭の `~` は `home` にします.

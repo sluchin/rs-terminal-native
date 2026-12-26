@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use eframe::egui;
+use rs_pty::shell::detect_mingw_shells;
 use rs_terminal_native::app::{App, Settings, NEW_WINDOW, TITLE};
 use rs_terminal_native::view;
 use rs_terminal_native_core::config::default_path;
@@ -55,6 +56,7 @@ fn main() -> eframe::Result {
                 fonts: Some(fonts),
                 choose_log,
                 program: std::env::current_exe().ok(),
+                mingw: cfg!(windows).then(detect_mingw_shells),
             };
             Ok(Box::new(App::with_settings(
                 creation.egui_ctx.clone(),

@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 
 use eframe::egui::{self, Color32, CursorIcon, Event, Id, Pos2, Rect, Sense, StrokeKind};
-use rs_pty::shell::Shell;
+use rs_pty::shell::{choices, MingwShell, Shell};
 use rs_terminal_native_core::colors::Theme;
 use rs_terminal_native_core::config::{self, Config};
 use rs_terminal_native_core::layout::{Command, Direction, Layout, DEFAULT_RATIO};
@@ -84,6 +84,8 @@ pub struct Settings {
     pub choose_log: ChooseLog,
     /// 新しいウィンドウで起動するプログラム (この実行ファイル). 分からなければ [`None`].
     pub program: Option<PathBuf>,
+    /// 見つかった MinGW 系の `bash`. Windows 以外では [`None`] (シェルを選ぶ項目を出さない).
+    pub mingw: Option<Vec<MingwShell>>,
 }
 
 /// 検索の入力欄の上の操作かどうか (端末には届けない).
@@ -171,6 +173,8 @@ pub struct App {
     config_errors: Vec<String>,
     /// 設定のシェルを起動できなかった理由.
     shell_error: Option<String>,
+    /// 次に作る画面で使うシェル (メニューで選んだもの).
+    chosen_shell: Option<String>,
     /// ログを始められなかった理由.
     log_error: Option<String>,
     /// 新しいウィンドウを開けなかった理由.
@@ -206,6 +210,7 @@ impl App {
             fonts: None,
             choose_log: |_, _| None,
             program: None,
+            mingw: None,
         };
         Self::with_settings(context, settings, x11)
     }
@@ -233,6 +238,7 @@ impl App {
             load_error,
             config_errors: Vec::new(),
             shell_error: None,
+            chosen_shell: None,
             log_error: None,
             window_error: None,
             choosing: None,
@@ -299,17 +305,36 @@ impl App {
     }
 
     /// 設定のシェルで, 画面を作る. 起動できなければ, 既定のシェルを使う.
+    /// メニューでシェルを選んだときは, そのシェルだけを使う.
     fn spawn(&mut self) -> Result<Pane, String> {
         let cwd = self.config.directory(self.settings.home.clone());
-        let shell = self.config.shell(&self.settings.shell);
-        let mut pane = Pane::spawn(&self.context, &shell, cwd.as_deref()).or_else(|error| {
-            if self.config.shell.is_none() {
-                return Err(error);
-            }
-            let pane = Pane::spawn(&self.context, &self.settings.shell, cwd.as_deref())?;
-            self.shell_error = Some(format!("設定のシェルを起動できません: {error}"));
-            Ok(pane)
-        })?;
+        let mingw = self.settings.mingw.as_deref().unwrap_or_default();
+        let mut pane = if let Some(chosen) = self.chosen_shell.take() {
+            // 設定の引数は, 設定のシェル向けなので渡さない
+            let config = Config {
+                shell: Some(chosen),
+                shell_args: Vec::new(),
+                ..Config::default()
+            };
+            config
+                .shell(&self.settings.shell, mingw)
+                .and_then(|shell| Pane::spawn(&self.context, &shell, cwd.as_deref()))
+                .inspect_err(|error| {
+                    self.shell_error = Some(format!("シェルを起動できません: {error}"));
+                })?
+        } else {
+            self.config
+                .shell(&self.settings.shell, mingw)
+                .and_then(|shell| Pane::spawn(&self.context, &shell, cwd.as_deref()))
+                .or_else(|error| {
+                    if self.config.shell.is_none() {
+                        return Err(error);
+                    }
+                    let pane = Pane::spawn(&self.context, &self.settings.shell, cwd.as_deref())?;
+                    self.shell_error = Some(format!("設定のシェルを起動できません: {error}"));
+                    Ok(pane)
+                })?
+        };
         pane.configure(self.config.scrollback, &self.keymap);
         Ok(pane)
     }
@@ -584,7 +609,17 @@ impl eframe::App for App {
         let (active_tab, active) = (tab.id, tab.active_pane);
         let arrangement = panes::arrange(&tab.root, body);
         let logging = self.session().logging();
-        let mut commands = self.tabbar.show(ui, bar, &items, active_tab, logging);
+        let shells = match &self.settings.mingw {
+            Some(mingw) => choices(true, mingw),
+            None => Vec::new(),
+        };
+        let mut commands = self
+            .tabbar
+            .show(ui, bar, &items, active_tab, logging, &shells);
+        if let Some(shell) = self.tabbar.take_shell_request() {
+            self.chosen_shell = Some(shell);
+            self.apply(Command::NewTab);
+        }
         if self.tabbar.take_log_toggle() {
             self.toggle_log();
         }
