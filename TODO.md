@@ -140,7 +140,7 @@ rs-terminal-native/
 
 - [x] CI: 整形、lint、テスト、カバレッジ (Linux、Windows、macOS)
 - [ ] タグの push で 3 OS 向けにビルドし、GitHub Releases に置く
-- [ ] インストーラ: msi か NSIS、dmg、deb、AppImage、rpm
+- [x] インストーラ: msi、NSIS、dmg、deb、AppImage、rpm と、Windows のポータブル版 (CI で作成を確認。インストールの確認は「実機で試すこと」)
   - `cargo-packager` が対応しない形式は、別の道具を使う
 - [x] README と設定の説明
 
