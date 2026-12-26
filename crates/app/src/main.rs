@@ -24,7 +24,9 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(TITLE)
-            .with_inner_size([800.0, 500.0]),
+            // 前回の大きさがあれば, `eframe` が置き換える
+            .with_inner_size([800.0, 500.0])
+            .with_min_inner_size([400.0, 300.0]),
         // Ctrl-C, Ctrl-X, Ctrl-V は, クリップボードの操作にせず, キーのまま受け取る
         clipboard_shortcuts: false,
         ..Default::default()
