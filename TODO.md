@@ -109,6 +109,9 @@ rs-terminal-native/
 - [ ] Windows のシェル: タブか「+」の右クリックに、`cmd.exe` と、入っている Git Bash、MSYS2 などが出て、選ぶと新しいタブで起動する。`shell` に `git-bash` などを書くと使える。
 - [ ] 画面の言語: 日本語の環境では日本語、ほかの言語の環境では英語で、メニューと知らせが出る (Linux、Windows、macOS)。
 - [ ] 失敗の理由: 日本語の環境で、存在しないシェルを設定すると、OS の理由が日本語で出る (Windows、macOS)。
+- [ ] インストーラ: `deb`、`rpm`、AppImage、NSIS、`msi`、`dmg` で入れて起動でき、アプリの一覧とタスクバーにアイコンが出る。アンインストールできる。
+- [ ] macOS: Finder から起動して、`PATH` が設定され、日本語を表示と入力できる。
+- [ ] AppImage: 「新しいウィンドウ」で開いたウィンドウが、元のウィンドウを閉じても動く。
 - [ ] 起動してすぐにウィンドウが表示される (Xvfb で、表示まで 5 秒ほどかかったことが何度かあった。再現する条件は分かっていない)。
 
 ## 段階 2: タブと分割
@@ -135,11 +138,11 @@ rs-terminal-native/
 
 ## 段階 4: 配布
 
-- [ ] CI: 整形、lint、テスト、カバレッジ (Linux、Windows、macOS)
+- [x] CI: 整形、lint、テスト、カバレッジ (Linux、Windows、macOS)
 - [ ] タグの push で 3 OS 向けにビルドし、GitHub Releases に置く
 - [ ] インストーラ: msi か NSIS、dmg、deb、AppImage、rpm
   - `cargo-packager` が対応しない形式は、別の道具を使う
-- [ ] README と設定の説明
+- [x] README と設定の説明
 
 ## 後で決めること
 

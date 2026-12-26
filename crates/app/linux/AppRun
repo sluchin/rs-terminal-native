@@ -1,0 +1,4 @@
+#!/bin/sh
+# AppImage の起動. 標準の AppRun は PYTHONHOME や LD_LIBRARY_PATH を足し, 端末の中のシェルまで
+# 引き継がれるので, 環境変数を変えずに実行ファイルを起動する.
+exec "$(dirname "$(readlink -f "$0")")/usr/bin/rs-terminal-native" "$@"

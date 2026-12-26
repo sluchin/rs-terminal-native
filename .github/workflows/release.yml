@@ -1,0 +1,138 @@
+name: Release
+
+# v で始まるタグの push で, インストーラを作って GitHub Releases の下書きに置く.
+# パッケージの設定を変える pull request では, 作れることを確かめる (成果物は Artifacts に置く).
+on:
+  push:
+    tags:
+      - 'v*'
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - Cargo.toml
+      - crates/app/Cargo.toml
+      - crates/app/icons/**
+      - crates/app/linux/**
+  workflow_dispatch:
+
+env:
+  PACKAGER: cargo-packager@0.11.8
+  GENERATE_RPM: cargo-generate-rpm@0.21.1
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Linux は, 古めのディストリビューションでも動くように, 新しすぎない版でビルドする (glibc 2.39)
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # タグと Cargo.toml の版が違うと, 違う版のファイル名で公開してしまう
+      - name: Check the version
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match version $version"
+            exit 1
+          fi
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - name: Rust Cache
+        uses: swatinem/rust-cache@v2
+
+      - name: Install cargo-packager
+        uses: taiki-e/install-action@v2
+        with:
+          tool: ${{ env.PACKAGER }}
+
+      - name: Build (Linux, Windows)
+        if: runner.os != 'macOS'
+        run: cargo build --release -p rs-terminal-native
+
+      # Apple Silicon と Intel の両方で動く実行ファイルにする
+      - name: Build (macOS universal)
+        if: runner.os == 'macOS'
+        run: |
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            cargo build --release -p rs-terminal-native --target $target
+          done
+          mkdir -p target/universal-apple-darwin/release
+          lipo -create -output target/universal-apple-darwin/release/rs-terminal-native \
+            target/aarch64-apple-darwin/release/rs-terminal-native \
+            target/x86_64-apple-darwin/release/rs-terminal-native
+
+      # cargo-packager は, キャッシュに AppRun があれば, ダウンロードせずに使う. 版を固定しているのはそのため
+      - name: Use our AppRun (Linux)
+        if: runner.os == 'Linux'
+        run: install -D -m 755 crates/app/linux/AppRun ~/.cache/.cargo-packager/AppImage/AppRun-x86_64
+
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        run: cargo packager --release -p rs-terminal-native -f deb,appimage --out-dir dist
+
+      - name: Install cargo-generate-rpm
+        if: runner.os == 'Linux'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: ${{ env.GENERATE_RPM }}
+
+      - name: Package rpm
+        if: runner.os == 'Linux'
+        run: cargo generate-rpm -p crates/app -o dist/
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        run: cargo packager --release -p rs-terminal-native -f nsis,wix --out-dir dist
+
+      # インストーラとは別に, exe 単体のポータブル版を作る
+      - name: Create the portable zip (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"$').Matches[0].Groups[1].Value
+          Compress-Archive -Path target/release/rs-terminal-native.exe, LICENSE -DestinationPath "dist/rs-terminal-native_${version}_x64_portable.zip"
+
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        run: cargo packager --release -p rs-terminal-native --target universal-apple-darwin -f app,dmg --out-dir dist
+
+      - name: Upload the packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: packages-${{ runner.os }}
+          path: |
+            dist/*.deb
+            dist/*.rpm
+            dist/*.AppImage
+            dist/*.exe
+            dist/*.msi
+            dist/*.zip
+            dist/*.dmg
+          if-no-files-found: error
+
+  # 3 つの OS がすべて成功したときだけ, 下書きのリリースを作る. 公開は, 内容を確かめてから手で行う.
+  release:
+    needs: package
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag --generate-notes --title "rs-terminal-native $GITHUB_REF_NAME"
