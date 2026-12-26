@@ -8,7 +8,9 @@ license.workspace = true
 
 [dependencies]
 alacritty_terminal = "0.26"
+chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 dirs = "6"
+log = "0.4"
 regex-syntax = "0.8"
 rs-pty = { git = "https://github.com/sluchin/rs-pty" }
 serde = { version = "1", features = ["derive"] }

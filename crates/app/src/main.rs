@@ -7,6 +7,16 @@ use rs_terminal_native::view;
 use rs_terminal_native_core::config::default_path;
 use rs_terminal_native_core::session::login_shell;
 
+// OS の保存の画面を出すので, cargo test では確かめられない.
+#[cfg(not(tarpaulin_include))]
+fn choose_log(name: String, directory: Option<std::path::PathBuf>) -> Option<std::path::PathBuf> {
+    let mut dialog = rfd::FileDialog::new().set_file_name(name);
+    if let Some(directory) = directory {
+        dialog = dialog.set_directory(directory);
+    }
+    dialog.save_file()
+}
+
 // ウィンドウを開いてイベントループを回すだけなので, cargo test では確かめられない.
 #[cfg(not(tarpaulin_include))]
 fn main() -> eframe::Result {
@@ -34,6 +44,7 @@ fn main() -> eframe::Result {
                 shell: login_shell(),
                 home: dirs::home_dir(),
                 fonts: Some(fonts),
+                choose_log,
             };
             Ok(Box::new(App::with_settings(
                 creation.egui_ctx.clone(),

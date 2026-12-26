@@ -12,6 +12,7 @@ eframe = "0.38"
 env_logger = "0.11"
 fontdb = "0.23"
 log = "0.4"
+rfd = "0.18"
 rs-pty = { git = "https://github.com/sluchin/rs-pty" }
 rs-terminal-native-core = { path = "../core" }
 

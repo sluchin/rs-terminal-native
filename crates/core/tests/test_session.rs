@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use rs_pty::shell::Shell;
 use rs_terminal_native_core::colors::Theme;
 use rs_terminal_native_core::session::{login_shell, Session};
+use rs_terminal_native_core::session_log::{open_log_file, SessionLog};
 use rs_terminal_native_core::terminal::Size;
 
 const SIZE: Size = Size { cols: 40, rows: 5 };
@@ -72,4 +73,44 @@ fn reports_a_missing_program() {
     };
     assert!(Session::spawn(&shell, None, SIZE, || {}).is_err());
     assert!(!login_shell().program.is_empty());
+}
+
+/// 書き込みに失敗する書き出し先.
+struct Broken;
+
+impl std::io::Write for Broken {
+    fn write(&mut self, _data: &[u8]) -> std::io::Result<usize> {
+        Err(std::io::Error::other("full"))
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn records_the_output_until_stopped() {
+    let path = std::env::temp_dir().join(format!("rstn-session-log-{}", std::process::id()));
+    let (session, changed) = spawn("read a; echo recorded; read b");
+    let file = open_log_file(&path, false).unwrap();
+    session.start_log(SessionLog::new(Box::new(file), true, None));
+    assert!(session.logging());
+    session.write("\r").unwrap();
+    wait(&changed, || {
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("recorded\n")
+    });
+    session.stop_log();
+    assert!(!session.logging());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn stops_recording_when_the_log_cannot_be_written() {
+    let (session, changed) = spawn("read a; echo shown; read b");
+    session.start_log(SessionLog::new(Box::new(Broken), false, None));
+    session.write("\r").unwrap();
+    wait(&changed, || text(&session).contains("shown"));
+    assert!(!session.logging());
 }

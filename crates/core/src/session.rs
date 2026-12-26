@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use rs_pty::pty::{default_shell, PtySession};
 use rs_pty::shell::Shell;
 
+use crate::session_log::SessionLog;
 use crate::terminal::{Size, Terminal};
 
 /// ロックを取ります (別のスレッドが panic していても, 使い続ける).
@@ -23,13 +24,25 @@ pub fn login_shell() -> Shell {
     }
 }
 
+/// 記録中なら, 出力を書きます. 書けなかったときは, 記録をやめます.
+fn record(log: &Mutex<Option<SessionLog>>, text: &str) {
+    let mut slot = lock(log);
+    let failed = slot.as_mut().and_then(|log| log.write_output(text).err());
+    if let Some(error) = failed {
+        *slot = None;
+        log::warn!("ログを書けないので, 記録をやめます: {error}");
+    }
+}
+
 /// 出力を端末に反映して, 問い合わせに返事をする関数.
 fn output_handler<F: Fn()>(
     terminal: Arc<Mutex<Terminal>>,
     pty: Arc<Mutex<Option<PtySession>>>,
+    log: Arc<Mutex<Option<SessionLog>>>,
     changed: Arc<F>,
 ) -> impl Fn(String) {
     move |text| {
+        record(&log, &text);
         let replies = lock(&terminal).advance(text.as_bytes());
         if !replies.is_empty() {
             if let Some(pty) = lock(&pty).as_mut() {
@@ -53,6 +66,7 @@ fn exit_handler<F: Fn()>(exited: Arc<AtomicBool>, changed: Arc<F>) -> impl FnOnc
 pub struct Session {
     terminal: Arc<Mutex<Terminal>>,
     pty: Arc<Mutex<Option<PtySession>>>,
+    log: Arc<Mutex<Option<SessionLog>>>,
     exited: Arc<AtomicBool>,
     size: Size,
 }
@@ -84,7 +98,8 @@ impl Session {
         let exited = Arc::new(AtomicBool::new(false));
         let changed = Arc::new(changed);
 
-        let on_output = output_handler(terminal.clone(), pty.clone(), changed.clone());
+        let log: Arc<Mutex<Option<SessionLog>>> = Arc::default();
+        let on_output = output_handler(terminal.clone(), pty.clone(), log.clone(), changed.clone());
         let on_exit = exit_handler(exited.clone(), changed);
         // 起動してすぐの問い合わせにも返事ができるように, 登録するまでロックを持つ
         let mut slot = lock(&pty);
@@ -95,6 +110,7 @@ impl Session {
         let session = Self {
             terminal,
             pty,
+            log,
             exited,
             size,
         };
@@ -132,6 +148,21 @@ impl Session {
         lock(&self.pty)
             .as_ref()
             .map_or(Ok(()), |pty| pty.resize(size.rows, size.cols))
+    }
+
+    /// これから先の出力を記録します. 記録中なら, 置き換えます.
+    pub fn start_log(&self, log: SessionLog) {
+        *lock(&self.log) = Some(log);
+    }
+
+    /// 記録をやめます.
+    pub fn stop_log(&self) {
+        *lock(&self.log) = None;
+    }
+
+    /// 出力を記録中かどうか.
+    pub fn logging(&self) -> bool {
+        lock(&self.log).is_some()
     }
 
     /// プログラムが終了したかどうか.
