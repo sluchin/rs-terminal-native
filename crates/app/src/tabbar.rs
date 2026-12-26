@@ -151,8 +151,10 @@ impl TabBar {
             if item.id == active {
                 ui.painter().rect_filled(*rect, 0.0, ACTIVE);
             }
-            if self.rename.as_ref().is_some_and(|r| r.id == item.id) {
-                self.edit(ui, *rect, &mut commands);
+            if let Some(rename) = self.rename.as_mut().filter(|r| r.id == item.id) {
+                if edit(ui, *rect, rename, &mut commands) {
+                    self.rename = None;
+                }
                 continue;
             }
             let response = ui.interact(*rect, id, Sense::CLICK | Sense::DRAG);
@@ -264,31 +266,33 @@ impl TabBar {
             }
         }
     }
+}
 
-    /// 名前の入力欄を表示する. Enter か, ほかを押すと決め, Esc でやめる.
-    fn edit(&mut self, ui: &mut Ui, rect: Rect, commands: &mut Vec<Command>) {
-        let Some(rename) = self.rename.as_mut() else {
-            return;
-        };
-        let mut child = ui.new_child(UiBuilder::new().max_rect(rect.shrink(2.0)));
-        let mut output = TextEdit::singleline(&mut rename.value)
-            .desired_width(f32::INFINITY)
-            .show(&mut child);
-        let response = output.response;
-        if !rename.focused {
-            rename.focused = true;
-            response.request_focus();
-            let end = CCursor::new(rename.value.chars().count());
-            let all = CCursorRange::two(CCursor::new(0), end);
-            output.state.cursor.set_char_range(Some(all));
-            output.state.store(ui.ctx(), response.id);
-        } else if response.lost_focus() {
-            if !ui.input(|i| i.key_pressed(Key::Escape)) {
-                commands.push(Command::Rename(rename.id, rename.value.clone()));
-            }
-            self.rename = None;
+/// 名前の入力欄を表示する. Enter か, ほかを押すと決め, Esc でやめる.
+///
+/// # Returns
+///
+/// 入力を終えたら `true`.
+fn edit(ui: &mut Ui, rect: Rect, rename: &mut Rename, commands: &mut Vec<Command>) -> bool {
+    let mut child = ui.new_child(UiBuilder::new().max_rect(rect.shrink(2.0)));
+    let mut output = TextEdit::singleline(&mut rename.value)
+        .desired_width(f32::INFINITY)
+        .show(&mut child);
+    let response = output.response;
+    if !rename.focused {
+        rename.focused = true;
+        response.request_focus();
+        let end = CCursor::new(rename.value.chars().count());
+        let all = CCursorRange::two(CCursor::new(0), end);
+        output.state.cursor.set_char_range(Some(all));
+        output.state.store(ui.ctx(), response.id);
+    } else if response.lost_focus() {
+        if !ui.input(|i| i.key_pressed(Key::Escape)) {
+            commands.push(Command::Rename(rename.id, rename.value.clone()));
         }
+        return true;
     }
+    false
 }
 
 /// フォーカスを受け取らないボタン.
