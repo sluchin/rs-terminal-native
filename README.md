@@ -107,6 +107,8 @@ cargo tarpaulin
 
 カバレッジは 100% を保ちます (`tarpaulin.toml`)。ウィンドウを開く `main` だけは、対象から除いています。
 
+GitHub Actions は、`main` への push とプルリクエストで、整形、clippy、テストを Linux、Windows、macOS で、カバレッジを Linux で確かめます。Windows では、`#![cfg(unix)]` のテストを実行しません。
+
 ## 技術構成 (予定)
 
 | 役割 | 使うもの |
