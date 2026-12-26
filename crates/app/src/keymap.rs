@@ -2,6 +2,7 @@
 
 use eframe::egui::{Key, Modifiers};
 use rs_terminal_native_core::config::Keybindings;
+use rs_terminal_native_core::language::Language;
 use rs_terminal_native_core::layout::{Command, Direction};
 
 /// キーで呼ぶ操作.
@@ -84,11 +85,16 @@ fn key_of(name: &str) -> Option<Key> {
 /// # Errors
 ///
 /// 解釈できないときは, 理由.
-pub fn parse_chord(text: &str) -> Result<Chord, String> {
+pub fn parse_chord(text: &str, language: Language) -> Result<Chord, String> {
     let mut parts: Vec<&str> = text.split('+').map(str::trim).collect();
     let name = parts.pop().unwrap_or_default();
     let mut chord = Chord {
-        key: key_of(name).ok_or_else(|| format!("知らないキーの名前です: {name}"))?,
+        key: key_of(name).ok_or_else(|| {
+            language.pick(
+                format!("知らないキーの名前です: {name}"),
+                format!("Unknown key name: {name}"),
+            )
+        })?,
         command: false,
         ctrl: false,
         meta: false,
@@ -102,12 +108,22 @@ pub fn parse_chord(text: &str) -> Result<Chord, String> {
             "cmd" | "meta" | "super" => chord.meta = true,
             "alt" | "option" => chord.alt = true,
             "shift" => chord.shift = true,
-            _ => return Err(format!("知らない修飾キーの名前です: {name}")),
+            _ => {
+                return Err(language.pick(
+                    format!("知らない修飾キーの名前です: {name}"),
+                    format!("Unknown modifier key name: {name}"),
+                ))
+            }
         }
     }
     // 文字を打つだけのキーを奪わないようにする
     if !(chord.command || chord.ctrl || chord.meta || chord.alt) {
-        return Err("Mod, Ctrl, Cmd, Alt のどれかが必要です".to_string());
+        return Err(language
+            .pick(
+                "Mod, Ctrl, Cmd, Alt のどれかが必要です",
+                "One of Mod, Ctrl, Cmd and Alt is required",
+            )
+            .to_string());
     }
     Ok(chord)
 }
@@ -120,13 +136,13 @@ pub struct Keymap {
 
 impl Default for Keymap {
     fn default() -> Self {
-        Self::build(&Keybindings::default()).0
+        Self::build(&Keybindings::default(), Language::default()).0
     }
 }
 
 impl Keymap {
     /// 設定から作ります. 空の割り当ては外し, 解釈できないものと重複は, 外して理由を返します.
-    pub fn build(bindings: &Keybindings) -> (Self, Vec<String>) {
+    pub fn build(bindings: &Keybindings, language: Language) -> (Self, Vec<String>) {
         let layout = Action::Layout;
         let all = [
             ("newTab", &bindings.new_tab, layout(Command::NewTab)),
@@ -168,9 +184,12 @@ impl Keymap {
             if text.is_empty() {
                 continue;
             }
-            let chord = parse_chord(text).and_then(|chord| {
+            let chord = parse_chord(text, language).and_then(|chord| {
                 match entries.iter().position(|(used, _)| *used == chord) {
-                    Some(index) => Err(format!("{} と同じキーです", names[index])),
+                    Some(index) => Err(language.pick(
+                        format!("{} と同じキーです", names[index]),
+                        format!("The same key as {}", names[index]),
+                    )),
                     None => Ok(chord),
                 }
             });
@@ -179,7 +198,10 @@ impl Keymap {
                     entries.push((chord, action));
                     names.push(name);
                 }
-                Err(reason) => errors.push(format!("キーの割り当て {name} ({text}): {reason}")),
+                Err(reason) => errors.push(language.pick(
+                    format!("キーの割り当て {name} ({text}): {reason}"),
+                    format!("Key binding {name} ({text}): {reason}"),
+                )),
             }
         }
         (Self { entries }, errors)

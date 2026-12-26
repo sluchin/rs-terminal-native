@@ -2,6 +2,7 @@
 //!
 //! 出力は, そのまま (制御文字を含む), または, 制御文字を除いた文字だけで書く. 行の頭に, 時刻を付けることもできる.
 
+use crate::language::Language;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::Path;
@@ -158,7 +159,7 @@ impl SessionLog {
 /// # Errors
 ///
 /// 開けなかったとき, その理由.
-pub fn open_log_file(path: &Path, append: bool) -> Result<File, String> {
+pub fn open_log_file(path: &Path, append: bool, language: Language) -> Result<File, String> {
     let mut options = OpenOptions::new();
     options.create(true);
     if append {
@@ -168,6 +169,9 @@ pub fn open_log_file(path: &Path, append: bool) -> Result<File, String> {
     }
     options.open(path).map_err(|error| {
         let path = path.display();
-        format!("ログのファイルを開けません ({path}): {error}")
+        language.pick(
+            format!("ログのファイルを開けません ({path}): {error}"),
+            format!("Could not open the log file ({path}): {error}"),
+        )
     })
 }

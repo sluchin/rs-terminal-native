@@ -3153,6 +3153,7 @@ dependencies = [
  "rfd",
  "rs-pty",
  "rs-terminal-native-core",
+ "sys-locale",
 ]
 
 [[package]]

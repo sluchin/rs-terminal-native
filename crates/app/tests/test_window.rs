@@ -12,6 +12,7 @@ use eframe::App as _;
 use rs_pty::shell::Shell;
 use rs_terminal_native::app::{App, Settings};
 use rs_terminal_native::tabbar::HEIGHT;
+use rs_terminal_native_core::language::Language;
 
 fn frame(context: &egui::Context, app: &mut App, events: Vec<Event>) -> egui::FullOutput {
     let input = RawInput {
@@ -70,6 +71,7 @@ fn open_window(program: Option<PathBuf>) -> Vec<String> {
         choose_log: |_, _| None,
         program,
         mingw: None,
+        language: Language::default(),
     };
     let mut app = App::with_settings(context.clone(), settings, false).unwrap();
     frame(&context, &mut app, Vec::new());

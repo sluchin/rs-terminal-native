@@ -7,14 +7,13 @@ use eframe::egui::{
     self, pos2, vec2, Align2, Color32, FontId, Id, Key, Popup, Rect, Sense, TextEdit, Ui, UiBuilder,
 };
 use rs_pty::shell::ShellChoice;
+use rs_terminal_native_core::language::Language;
 use rs_terminal_native_core::layout::Command;
 
 /// タブの列の高さ.
 pub const HEIGHT: f32 = 28.0;
 /// タブの最大の幅.
 pub const TAB_WIDTH: f32 = 200.0;
-/// 名前もタイトルも無いタブの名前.
-const DEFAULT_LABEL: &str = "ターミナル";
 
 /// 列の背景の色.
 const BAR: Color32 = Color32::from_rgb(45, 45, 45);
@@ -34,10 +33,12 @@ pub struct TabItem {
     pub label: String,
 }
 
-/// タブに出す名前を決めます. 手で付けた名前, 端末のタイトル, 「ターミナル」の順に使います.
-pub fn label(name: Option<&str>, title: Option<&str>) -> String {
+/// タブに出す名前を決めます. 手で付けた名前, 端末のタイトル, 「ターミナル」(英語は `Terminal`) の順に使います.
+pub fn label(name: Option<&str>, title: Option<&str>, language: Language) -> String {
     let title = title.map(str::trim).filter(|title| !title.is_empty());
-    name.or(title).unwrap_or(DEFAULT_LABEL).to_string()
+    name.or(title)
+        .unwrap_or(language.pick("ターミナル", "Terminal"))
+        .to_string()
 }
 
 /// 横の位置に当たるタブの番号. 右端を越えたら, 最後のタブにします.
@@ -82,6 +83,8 @@ struct Rename {
 /// タブの列.
 #[derive(Debug, Default)]
 pub struct TabBar {
+    /// メニューの言語.
+    pub language: Language,
     rename: Option<Rename>,
     /// 「≡」のメニューで, ログの開始か停止を選んだか.
     log_toggled: bool,
@@ -131,6 +134,7 @@ impl TabBar {
         logging: bool,
         shells: &[ShellChoice],
     ) -> Vec<Command> {
+        let language = self.language;
         let mut commands = Vec::new();
         ui.painter().rect_filled(bar, 0.0, BAR);
         let rects = tab_rects(bar, items.len());
@@ -157,21 +161,29 @@ impl TabBar {
                 }
             }
             response.context_menu(|ui| {
-                if ui.button("タイトルを設定").clicked() {
+                if ui
+                    .button(language.pick("タイトルを設定", "Set title"))
+                    .clicked()
+                {
                     self.rename = Some(Rename {
                         id: item.id,
                         value: item.label.clone(),
                         focused: false,
                     });
                 }
-                if ui.button("タブを閉じる").clicked() {
+                if ui
+                    .button(language.pick("タブを閉じる", "Close tab"))
+                    .clicked()
+                {
                     commands.push(Command::CloseTab(item.id));
                 }
-                let right = egui::Button::new("右のタブを閉じる");
+                let right =
+                    egui::Button::new(language.pick("右のタブを閉じる", "Close tabs to the right"));
                 if ui.add_enabled(index + 1 < items.len(), right).clicked() {
                     commands.push(Command::CloseRight(item.id));
                 }
-                let others = egui::Button::new("他のタブを閉じる");
+                let others =
+                    egui::Button::new(language.pick("他のタブを閉じる", "Close other tabs"));
                 if ui.add_enabled(items.len() > 1, others).clicked() {
                     commands.push(Command::CloseOthers(item.id));
                 }
@@ -205,16 +217,19 @@ impl TabBar {
         let menu = Rect::from_min_size(pos2(bar.right() - HEIGHT, bar.top()), square);
         let response = button(ui, menu, Id::unique("app-menu"), "≡");
         Popup::menu(&response).show(|ui| {
-            if ui.button("新しいタブ").clicked() {
+            if ui.button(language.pick("新しいタブ", "New tab")).clicked() {
                 commands.push(Command::NewTab);
             }
-            if ui.button("新しいウィンドウ").clicked() {
+            if ui
+                .button(language.pick("新しいウィンドウ", "New window"))
+                .clicked()
+            {
                 self.window_requested = true;
             }
             let log = if logging {
-                "ログを停止"
+                language.pick("ログを停止", "Stop logging")
             } else {
-                "ログを開始..."
+                language.pick("ログを開始...", "Start logging...")
             };
             if ui.button(log).clicked() {
                 self.log_toggled = true;
@@ -226,7 +241,13 @@ impl TabBar {
     /// 右クリックのメニューに, シェルを選んで新しいタブを開く項目を出す.
     fn shell_items(&mut self, ui: &mut Ui, shells: &[ShellChoice]) {
         for shell in shells {
-            if ui.button(format!("{} で新しいタブ", shell.label)).clicked() {
+            if ui
+                .button(self.language.pick(
+                    format!("{} で新しいタブ", shell.label),
+                    format!("New tab with {}", shell.label),
+                ))
+                .clicked()
+            {
                 self.shell_requested = Some(shell.value.clone());
             }
         }

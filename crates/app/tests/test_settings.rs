@@ -12,6 +12,7 @@ use rs_pty::shell::Shell;
 use rs_terminal_native::app::{App, Settings};
 use rs_terminal_native::tabbar::HEIGHT;
 use rs_terminal_native_core::colors::Theme;
+use rs_terminal_native_core::language::Language;
 
 struct Directory(PathBuf);
 
@@ -42,6 +43,7 @@ impl Directory {
             choose_log: |_, _| None,
             program: None,
             mingw: None,
+            language: Language::default(),
         }
     }
 }
