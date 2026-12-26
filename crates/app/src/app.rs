@@ -66,6 +66,9 @@ fn routes(event: &Event, rect: Rect, active: bool, hovered: bool, captured: bool
 /// ログの保存先を選ぶ関数. 引数は, 最初に出すファイルの名前と, 最初に開くディレクトリ. やめたら [`None`].
 pub type ChooseLog = fn(String, Option<PathBuf>) -> Option<PathBuf>;
 
+/// 新しいウィンドウとして起動するときの引数.
+pub const NEW_WINDOW: &str = "--new-window";
+
 /// アプリケーションを動かす環境.
 #[derive(Debug, Clone)]
 pub struct Settings {
@@ -79,6 +82,8 @@ pub struct Settings {
     pub fonts: Option<fontdb::Database>,
     /// ログの保存先を選ぶ関数. 画面を止めないように, 別のスレッドで呼ぶ.
     pub choose_log: ChooseLog,
+    /// 新しいウィンドウで起動するプログラム (この実行ファイル). 分からなければ [`None`].
+    pub program: Option<PathBuf>,
 }
 
 /// 検索の入力欄の上の操作かどうか (端末には届けない).
@@ -168,6 +173,8 @@ pub struct App {
     shell_error: Option<String>,
     /// ログを始められなかった理由.
     log_error: Option<String>,
+    /// 新しいウィンドウを開けなかった理由.
+    window_error: Option<String>,
     /// ログの保存先を選んでいる画面の番号と, 選んだ結果を受け取る口.
     choosing: Option<(u64, Receiver<Option<PathBuf>>)>,
     /// 閉じた知らせ. 内容が変わったら, また表示する.
@@ -198,6 +205,7 @@ impl App {
             home: None,
             fonts: None,
             choose_log: |_, _| None,
+            program: None,
         };
         Self::with_settings(context, settings, x11)
     }
@@ -226,6 +234,7 @@ impl App {
             config_errors: Vec::new(),
             shell_error: None,
             log_error: None,
+            window_error: None,
             choosing: None,
             dismissed: Vec::new(),
             layout: Layout::default(),
@@ -252,6 +261,7 @@ impl App {
             .chain(&self.config_errors)
             .chain(&self.shell_error)
             .chain(&self.log_error)
+            .chain(&self.window_error)
             .cloned()
             .collect()
     }
@@ -364,6 +374,27 @@ impl App {
         // 新しいシェルを起動できないと, 画面が無くなる
         self.panes
             .contains_key(&self.layout.active_tab().active_pane)
+    }
+
+    /// 別のプロセスを起動して, 新しいウィンドウを開く. タブと端末は, ウィンドウごとに独立する.
+    fn open_window(&mut self) {
+        let started = match &self.settings.program {
+            Some(program) => std::process::Command::new(program)
+                .arg(NEW_WINDOW)
+                .spawn()
+                .map_err(|e| e.to_string()),
+            None => Err("実行ファイルの場所が分かりません".to_string()),
+        };
+        match started {
+            Ok(mut child) => {
+                // 終了したプロセスが残らないように, 待つ
+                std::thread::spawn(move || child.wait());
+                self.window_error = None;
+            }
+            Err(error) => {
+                self.window_error = Some(format!("新しいウィンドウを開けません ({error})"));
+            }
+        }
     }
 
     /// 選んでいる画面の記録を, 止めるか, 保存先を選び始める.
@@ -556,6 +587,9 @@ impl eframe::App for App {
         let mut commands = self.tabbar.show(ui, bar, &items, active_tab, logging);
         if self.tabbar.take_log_toggle() {
             self.toggle_log();
+        }
+        if self.tabbar.take_window_request() {
+            self.open_window();
         }
         if notice::show(ui, band, &messages) {
             self.dismissed = messages;

@@ -2,7 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use eframe::egui;
-use rs_terminal_native::app::{App, Settings, TITLE};
+use rs_terminal_native::app::{App, Settings, NEW_WINDOW, TITLE};
 use rs_terminal_native::view;
 use rs_terminal_native_core::config::default_path;
 use rs_terminal_native_core::session::login_shell;
@@ -21,7 +21,7 @@ fn choose_log(name: String, directory: Option<std::path::PathBuf>) -> Option<std
 #[cfg(not(tarpaulin_include))]
 fn main() -> eframe::Result {
     env_logger::init();
-    let options = eframe::NativeOptions {
+    let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(TITLE)
             // 前回の大きさがあれば, `eframe` が置き換える
@@ -31,6 +31,13 @@ fn main() -> eframe::Result {
         clipboard_shortcuts: false,
         ..Default::default()
     };
+    if std::env::args().any(|arg| arg == NEW_WINDOW) {
+        // 復元した位置のままだと, 元のウィンドウの真上に重なる. Windows と macOS では, ずれない
+        options.window_builder = Some(Box::new(|mut viewport| {
+            viewport.position = viewport.position.map(|p| p + egui::vec2(30.0, 30.0));
+            viewport
+        }));
+    }
     eframe::run_native(
         TITLE,
         options,
@@ -47,6 +54,7 @@ fn main() -> eframe::Result {
                 home: dirs::home_dir(),
                 fonts: Some(fonts),
                 choose_log,
+                program: std::env::current_exe().ok(),
             };
             Ok(Box::new(App::with_settings(
                 creation.egui_ctx.clone(),
