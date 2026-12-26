@@ -83,7 +83,7 @@ pub struct Settings {
     /// ホームディレクトリ.
     pub home: Option<PathBuf>,
     /// 使えるフォント. [`None`] なら, 標準のフォントを使う.
-    pub fonts: Option<fontdb::Database>,
+    pub fonts: Option<fn(&str) -> fontdb::Database>,
     /// ログの保存先を選ぶ関数. 画面を止めないように, 別のスレッドで呼ぶ.
     pub choose_log: ChooseLog,
     /// 新しいウィンドウで起動するプログラム (この実行ファイル). 分からなければ [`None`].
@@ -167,6 +167,8 @@ impl Pane {
 /// アプリケーション.
 pub struct App {
     context: egui::Context,
+    /// 読み込んだフォントの指定.
+    loaded_fonts: Option<String>,
     /// 起動の記録. 記録しないときは [`None`].
     startup: Option<StartupLog>,
     settings: Settings,
@@ -241,6 +243,7 @@ impl App {
         let mut app = Self {
             context,
             startup: None,
+            loaded_fonts: None,
             settings,
             config: Config::default(),
             theme: Theme::default(),
@@ -317,9 +320,13 @@ impl App {
         for pane in self.panes.values_mut() {
             pane.configure(config.scrollback, &self.keymap);
         }
-        if let Some(database) = &self.settings.fonts {
+        // 読み込みには時間がかかるので, 名前が変わったときだけにする
+        let changed = self.loaded_fonts.as_ref() != Some(&config.font_family);
+        if let Some(load) = self.settings.fonts.filter(|_| changed) {
+            let database = load(&config.font_family);
             self.context
-                .set_fonts(fonts::definitions(database, &config.font_family));
+                .set_fonts(fonts::definitions(&database, &config.font_family));
+            self.loaded_fonts = Some(config.font_family.clone());
         }
         self.config = config;
     }

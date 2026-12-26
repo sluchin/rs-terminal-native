@@ -4,7 +4,7 @@
 use eframe::egui;
 use rs_pty::shell::detect_mingw_shells;
 use rs_terminal_native::app::{App, Settings, NEW_WINDOW, TITLE};
-use rs_terminal_native::view;
+use rs_terminal_native::{fonts, view};
 use rs_terminal_native_core::config::default_path;
 use rs_terminal_native_core::language::Language;
 use rs_terminal_native_core::session::{login_shell, macos_shell};
@@ -73,9 +73,6 @@ fn main() -> eframe::Result {
                 cfg!(all(unix, not(target_os = "macos"))),
                 std::env::var("WAYLAND_DISPLAY").ok().as_deref(),
             );
-            let mut fonts = fontdb::Database::new();
-            fonts.load_system_fonts();
-            startup.mark("fonts");
             let mut shell = login_shell();
             if cfg!(target_os = "macos") {
                 let has_locale = ["LC_ALL", "LC_CTYPE", "LANG"]
@@ -87,7 +84,7 @@ fn main() -> eframe::Result {
                 path: default_path(),
                 shell,
                 home: dirs::home_dir(),
-                fonts: Some(fonts),
+                fonts: Some(fonts::load),
                 choose_log,
                 program: std::env::current_exe().ok(),
                 mingw: cfg!(windows).then(detect_mingw_shells),

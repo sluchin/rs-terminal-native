@@ -14,6 +14,14 @@ use rs_terminal_native::tabbar::HEIGHT;
 use rs_terminal_native_core::colors::Theme;
 use rs_terminal_native_core::language::Language;
 
+/// 標準のフォントだけを, 使えるフォントにする.
+fn hack_fonts(_: &str) -> fontdb::Database {
+    let mut fonts = fontdb::Database::new();
+    let hack = FontDefinitions::default().font_data["Hack"].font.clone();
+    fonts.load_font_data(hack.as_ref().as_ref().to_vec());
+    fonts
+}
+
 struct Directory(PathBuf);
 
 impl Directory {
@@ -28,9 +36,6 @@ impl Directory {
     }
 
     fn settings(&self, script: &str) -> Settings {
-        let mut fonts = fontdb::Database::new();
-        let hack = FontDefinitions::default().font_data["Hack"].font.clone();
-        fonts.load_font_data(hack.as_ref().as_ref().to_vec());
         Settings {
             path: Some(self.0.join("config.json")),
             shell: Shell {
@@ -39,7 +44,7 @@ impl Directory {
                 env: Vec::new(),
             },
             home: Some(self.0.clone()),
-            fonts: Some(fonts),
+            fonts: Some(hack_fonts),
             choose_log: |_, _| None,
             program: None,
             mingw: None,
