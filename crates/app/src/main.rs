@@ -19,9 +19,22 @@ fn choose_log(name: String, directory: Option<std::path::PathBuf>) -> Option<std
     dialog.save_file()
 }
 
+// OS の失敗の理由 (`strerror`) を, 利用者の言語にする. Rust は, 何もしなければ C ロケールのままになる.
+// プロセス全体の設定を変えるので, ほかのスレッドを作る前に呼ぶ. 表示は実機で確かめる.
+#[cfg(not(tarpaulin_include))]
+fn use_system_messages() {
+    #[cfg(unix)]
+    // SAFETY: 起動してすぐで, ほかのスレッドは無い. 渡すのは, 空の C の文字列
+    unsafe {
+        libc::setlocale(libc::LC_CTYPE, c"".as_ptr());
+        libc::setlocale(libc::LC_MESSAGES, c"".as_ptr());
+    }
+}
+
 // ウィンドウを開いてイベントループを回すだけなので, cargo test では確かめられない.
 #[cfg(not(tarpaulin_include))]
 fn main() -> eframe::Result {
+    use_system_messages();
     env_logger::init();
     let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()

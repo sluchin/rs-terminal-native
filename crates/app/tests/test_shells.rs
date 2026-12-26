@@ -131,12 +131,12 @@ fn reports_a_chosen_shell_that_cannot_start() {
     let plus = pos2(TAB_WIDTH + HEIGHT / 2.0, HEIGHT / 2.0);
     screen.choose(plus, "cmd.exe で新しいタブ");
     assert_eq!(screen.tabs(), 1);
-    assert!(screen.app.messages()[0].starts_with("シェルを起動できません"));
+    assert!(screen.app.messages()[0].starts_with("プログラムを起動できません (cmd.exe)"));
 }
 
 #[test]
 fn shows_the_menus_and_errors_in_english() {
     let mut screen = Screen::new(PathBuf::from("/no/such/bash"), Language::English);
     screen.choose(pos2(40.0, HEIGHT / 2.0), "New tab with Git Bash");
-    assert!(screen.app.messages()[0].starts_with("Could not start the shell"));
+    assert!(screen.app.messages()[0].starts_with("Could not start the program (/no/such/bash)"));
 }

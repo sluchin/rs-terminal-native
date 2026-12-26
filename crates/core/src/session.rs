@@ -4,6 +4,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use rs_pty::error::PtyError;
 use rs_pty::pty::{default_shell, PtySession};
 use rs_pty::shell::Shell;
 
@@ -89,7 +90,7 @@ impl Session {
         cwd: Option<&Path>,
         size: Size,
         changed: F,
-    ) -> Result<Self, String>
+    ) -> Result<Self, PtyError>
     where
         F: Fn() + Send + Sync + 'static,
     {
@@ -127,7 +128,7 @@ impl Session {
     /// # Errors
     ///
     /// 書き込みに失敗したとき.
-    pub fn write(&self, data: &str) -> Result<(), String> {
+    pub fn write(&self, data: &str) -> Result<(), PtyError> {
         // 疑似端末は, 起動に成功した後は, 常にある
         lock(&self.pty)
             .as_mut()
@@ -139,7 +140,7 @@ impl Session {
     /// # Errors
     ///
     /// 疑似端末の大きさを変えられないとき.
-    pub fn resize(&mut self, size: Size) -> Result<(), String> {
+    pub fn resize(&mut self, size: Size) -> Result<(), PtyError> {
         if size == self.size {
             return Ok(());
         }

@@ -1,5 +1,7 @@
 //! 画面の言語を決めます.
 
+use rs_pty::error::PtyError;
+
 /// 画面の言語. 日本語でなければ, 英語にします.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Language {
@@ -37,6 +39,31 @@ impl Language {
         match self {
             Self::Japanese => japanese,
             Self::English => english,
+        }
+    }
+
+    /// 疑似端末とシェルの失敗を, この言語の文にします.
+    pub fn pty_error(self, error: &PtyError) -> String {
+        if self == Self::English {
+            return error.to_string();
+        }
+        match error {
+            PtyError::Open(cause) => format!("疑似端末を作れません: {cause}"),
+            PtyError::Spawn { program, cause } => {
+                format!("プログラムを起動できません ({program}): {cause}")
+            }
+            PtyError::Read(cause) => format!("出力を読めません: {cause}"),
+            PtyError::Write(cause) => format!("入力を書けません: {cause}"),
+            PtyError::Resize(cause) => format!("大きさを変えられません: {cause}"),
+            PtyError::NotRunning { id } => format!("疑似端末が起動していません: {id}"),
+            PtyError::ShellNotFound { name, found } => {
+                let found = if found.is_empty() {
+                    "なし".to_string()
+                } else {
+                    found.join(", ")
+                };
+                format!("シェル {name} が見つかりません (見つかったもの: {found})")
+            }
         }
     }
 }

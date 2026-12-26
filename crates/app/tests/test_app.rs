@@ -104,7 +104,7 @@ fn uses_the_default_title_and_logs_the_input() {
 
 #[test]
 fn reports_failures_without_stopping() {
-    report(Ok(()));
+    report(Ok::<(), String>(()));
     report(Err("失敗".to_string()));
     let shell = Shell {
         program: "/nonexistent".to_string(),
