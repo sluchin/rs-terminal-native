@@ -40,6 +40,7 @@ impl Directory {
             home: Some(self.0.clone()),
             fonts: Some(fonts),
             choose_log: |_, _| None,
+            program: None,
         }
     }
 }

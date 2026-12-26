@@ -84,6 +84,8 @@ pub struct TabBar {
     rename: Option<Rename>,
     /// 「≡」のメニューで, ログの開始か停止を選んだか.
     log_toggled: bool,
+    /// 「≡」のメニューで, 新しいウィンドウを選んだか.
+    window_requested: bool,
 }
 
 impl TabBar {
@@ -95,6 +97,11 @@ impl TabBar {
     /// ログの開始か停止が選ばれていたら `true` を返して, 忘れます.
     pub fn take_log_toggle(&mut self) -> bool {
         std::mem::take(&mut self.log_toggled)
+    }
+
+    /// 新しいウィンドウが選ばれていたら `true` を返して, 忘れます.
+    pub fn take_window_request(&mut self) -> bool {
+        std::mem::take(&mut self.window_requested)
     }
 
     /// タブの列を描いて, 行う操作を返します.
@@ -185,6 +192,9 @@ impl TabBar {
         Popup::menu(&response).show(|ui| {
             if ui.button("新しいタブ").clicked() {
                 commands.push(Command::NewTab);
+            }
+            if ui.button("新しいウィンドウ").clicked() {
+                self.window_requested = true;
             }
             let log = if logging {
                 "ログを停止"
