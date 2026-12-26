@@ -8,6 +8,7 @@ use rs_terminal_native::view;
 use rs_terminal_native_core::config::default_path;
 use rs_terminal_native_core::language::Language;
 use rs_terminal_native_core::session::{login_shell, macos_shell};
+use rs_terminal_native_core::startup::{self, StartupLog};
 
 // OS の保存の画面を出すので, cargo test では確かめられない.
 #[cfg(not(tarpaulin_include))]
@@ -34,6 +35,9 @@ fn use_system_messages() {
 // ウィンドウを開いてイベントループを回すだけなので, cargo test では確かめられない.
 #[cfg(not(tarpaulin_include))]
 fn main() -> eframe::Result {
+    // 起動が遅いときに, どの段階で時間がかかったかを調べる
+    let mut startup = StartupLog::new(startup::default_path());
+    startup.mark("main");
     use_system_messages();
     env_logger::init();
     let mut options = eframe::NativeOptions {
@@ -63,13 +67,15 @@ fn main() -> eframe::Result {
     eframe::run_native(
         TITLE,
         options,
-        Box::new(|creation| {
+        Box::new(move |creation| {
+            startup.mark("window");
             let x11 = view::is_x11(
                 cfg!(all(unix, not(target_os = "macos"))),
                 std::env::var("WAYLAND_DISPLAY").ok().as_deref(),
             );
             let mut fonts = fontdb::Database::new();
             fonts.load_system_fonts();
+            startup.mark("fonts");
             let mut shell = login_shell();
             if cfg!(target_os = "macos") {
                 let has_locale = ["LC_ALL", "LC_CTYPE", "LANG"]
@@ -90,11 +96,10 @@ fn main() -> eframe::Result {
                     sys_locale::get_locale(),
                 ),
             };
-            Ok(Box::new(App::with_settings(
-                creation.egui_ctx.clone(),
-                settings,
-                x11,
-            )?))
+            let mut app = App::with_settings(creation.egui_ctx.clone(), settings, x11)?;
+            startup.mark("shell");
+            app.record_startup_to(startup);
+            Ok(Box::new(app))
         }),
     )
 }

@@ -14,6 +14,7 @@ use rs_terminal_native_core::language::Language;
 use rs_terminal_native_core::layout::{Command, Direction, Layout, DEFAULT_RATIO};
 use rs_terminal_native_core::session::Session;
 use rs_terminal_native_core::session_log::{self, SessionLog};
+use rs_terminal_native_core::startup::StartupLog;
 use rs_terminal_native_core::terminal::Size;
 
 use crate::about;
@@ -166,6 +167,8 @@ impl Pane {
 /// アプリケーション.
 pub struct App {
     context: egui::Context,
+    /// 起動の記録. 記録しないときは [`None`].
+    startup: Option<StartupLog>,
     settings: Settings,
     config: Config,
     theme: Theme,
@@ -237,6 +240,7 @@ impl App {
         };
         let mut app = Self {
             context,
+            startup: None,
             settings,
             config: Config::default(),
             theme: Theme::default(),
@@ -263,6 +267,26 @@ impl App {
             .map_err(|error| app.settings.language.pty_error(&error))?;
         app.panes.insert(app.layout.active_tab().active_pane, first);
         Ok(app)
+    }
+
+    /// 画面を描いたことと, シェルの最初の出力を, 起動の記録に書きます.
+    pub fn record_startup_to(&mut self, log: StartupLog) {
+        self.startup = Some(log);
+    }
+
+    /// 描画のたびに, 起動の記録を進める. 出力を記録したら終える.
+    fn record_startup(&mut self) {
+        let Some(mut log) = self.startup.take() else {
+            return;
+        };
+        log.frame();
+        let cells = self.session().terminal().screen(self.theme).cells;
+        if cells.iter().any(|cell| !cell.text.trim().is_empty()) {
+            log.mark("output");
+        }
+        if !(log.has("output") && log.has("second-frame")) {
+            self.startup = Some(log);
+        }
     }
 
     /// 使っている設定.
@@ -609,6 +633,7 @@ impl eframe::App for App {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
+        self.record_startup();
         // ウィンドウに戻ったときに, 直した設定を反映する
         if ui.input(|i| i.events.contains(&Event::WindowFocused(true))) {
             self.reload();

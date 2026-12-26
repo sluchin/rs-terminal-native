@@ -11,6 +11,7 @@ use rs_pty::shell::Shell;
 use rs_terminal_native::app::{report, App, TITLE};
 use rs_terminal_native::tabbar::HEIGHT;
 use rs_terminal_native_core::colors::Theme;
+use rs_terminal_native_core::startup::StartupLog;
 
 fn sh(script: &str) -> Shell {
     Shell {
@@ -233,4 +234,20 @@ fn reports_the_mouse_to_the_program() {
 fn keeps_only_the_window_geometry_between_runs() {
     let app = App::new(egui::Context::default(), &sh("read line"), false).unwrap();
     assert!(!eframe::App::persist_egui_memory(&app));
+}
+
+#[test]
+fn records_the_startup_stages_on_the_way_to_the_first_output() {
+    let context = egui::Context::default();
+    let path = std::env::temp_dir().join(format!("rstn-app-startup-{}", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let script = "echo ready; read line";
+    let mut app = App::new(context.clone(), &sh(script), false).unwrap();
+    app.record_startup_to(StartupLog::new(Some(path.clone())));
+    let written = || std::fs::read_to_string(&path).unwrap_or_default();
+    frames_until(&context, &mut app, |_, _| {
+        written().contains("output") && written().contains("second-frame")
+    });
+    assert!(written().contains("first-frame"));
+    std::fs::remove_file(path).unwrap();
 }

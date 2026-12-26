@@ -25,6 +25,26 @@ WebView を使わず、Rust だけで描画するクロスプラットフォー�
 - コード署名をしていません。Windows は SmartScreen の画面で「詳細情報」から「実行」を選びます。macOS は一度開こうとしたあと、「システム設定」の「プライバシーとセキュリティ」で「このまま開く」を選びます。
 - macOS では、シェルをログインシェル (`-l`) で起動します。Finder から起動しても `PATH` が設定されます。設定の `shellArgs` を書くと、`-l` の代わりにその引数を渡します。
 
+## 起動の記録
+
+起動の各段階の時刻を `startup.log` に追記します。起動が遅いときの調査に使います。64 KB を超えた記録は、次の起動で作り直します。
+
+| OS | 場所 |
+| :--- | :--- |
+| Linux | `~/.local/state/rs-terminal-native/startup.log` |
+| Windows | `%LOCALAPPDATA%\rs-terminal-native\startup.log` |
+| macOS | `~/Library/Application Support/rs-terminal-native/startup.log` |
+
+| 段階 | 意味 |
+| :--- | :--- |
+| `main` | プログラムの開始 |
+| `window` | ウィンドウと描画の準備の完了 |
+| `fonts` | OS のフォントの読み込みの完了 |
+| `shell` | シェルの起動の完了 |
+| `first-frame` | 1 回目の描画の開始 |
+| `second-frame` | 2 回目の描画の開始 (1 回目の表示の後) |
+| `output` | シェルの最初の出力 |
+
 ## キー操作
 
 macOS は、Ctrl の代わりに Cmd でも操作できます。割り当ては、設定の `keybindings` で変えられます。

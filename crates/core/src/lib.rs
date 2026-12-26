@@ -20,5 +20,7 @@ pub mod search;
 pub mod session;
 /// 端末の出力をファイルへ記録するモジュール.
 pub mod session_log;
+/// 起動の各段階の時刻を記録するモジュール.
+pub mod startup;
 /// 端末の状態 (画面の文字とカーソル) を持つモジュール.
 pub mod terminal;
