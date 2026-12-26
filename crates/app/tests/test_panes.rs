@@ -1,6 +1,7 @@
 use eframe::egui::{pos2, vec2, Rect};
 use rs_terminal_native::panes::{arrange, DIVIDER};
 use rs_terminal_native::tabbar::{index_at, label, tab_rects, HEIGHT, TAB_WIDTH};
+use rs_terminal_native_core::language::Language;
 use rs_terminal_native_core::layout::{Command, Direction, Layout};
 
 #[test]
@@ -42,8 +43,8 @@ fn places_and_names_tabs() {
     assert_eq!(index_at(900.0, &rects), 3);
     assert_eq!(index_at(1.0, &[]), 0);
 
-    assert_eq!(label(Some("a"), Some("b")), "a");
-    assert_eq!(label(None, Some(" b ")), "b");
-    assert_eq!(label(None, Some("  ")), "ターミナル");
-    assert_eq!(label(None, None), "ターミナル");
+    assert_eq!(label(Some("a"), Some("b"), Language::Japanese), "a");
+    assert_eq!(label(None, Some(" b "), Language::Japanese), "b");
+    assert_eq!(label(None, Some("  "), Language::Japanese), "ターミナル");
+    assert_eq!(label(None, None, Language::Japanese), "ターミナル");
 }

@@ -6,6 +6,7 @@ use rs_pty::shell::detect_mingw_shells;
 use rs_terminal_native::app::{App, Settings, NEW_WINDOW, TITLE};
 use rs_terminal_native::view;
 use rs_terminal_native_core::config::default_path;
+use rs_terminal_native_core::language::Language;
 use rs_terminal_native_core::session::login_shell;
 
 // OS の保存の画面を出すので, cargo test では確かめられない.
@@ -57,6 +58,10 @@ fn main() -> eframe::Result {
                 choose_log,
                 program: std::env::current_exe().ok(),
                 mingw: cfg!(windows).then(detect_mingw_shells),
+                language: Language::detect(
+                    |name| std::env::var(name).ok(),
+                    sys_locale::get_locale(),
+                ),
             };
             Ok(Box::new(App::with_settings(
                 creation.egui_ctx.clone(),

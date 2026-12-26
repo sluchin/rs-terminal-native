@@ -7,6 +7,8 @@ pub mod config;
 /// キーを, 端末へ送るバイト列にするモジュール.
 pub mod keys;
 /// タブと, 分割した画面の状態を持つモジュール.
+/// 画面の言語を決めます.
+pub mod language;
 pub mod layout;
 /// マウスの操作を, プログラムへ知らせる形にするモジュール.
 pub mod mouse_report;

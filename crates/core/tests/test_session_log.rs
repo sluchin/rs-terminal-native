@@ -1,3 +1,4 @@
+use rs_terminal_native_core::language::Language;
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 
@@ -55,15 +56,18 @@ fn stamps_the_head_of_each_line() {
 fn appends_or_overwrites_the_file() {
     let path = std::env::temp_dir().join(format!("rstn-log-{}", std::process::id()));
     std::fs::write(&path, "old\n").unwrap();
-    open_log_file(&path, true).unwrap().write_all(b"a").unwrap();
+    open_log_file(&path, true, Language::Japanese)
+        .unwrap()
+        .write_all(b"a")
+        .unwrap();
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "old\na");
-    open_log_file(&path, false)
+    open_log_file(&path, false, Language::Japanese)
         .unwrap()
         .write_all(b"new")
         .unwrap();
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
     std::fs::remove_file(&path).unwrap();
-    let error = open_log_file(&path.join("none"), true).unwrap_err();
+    let error = open_log_file(&path.join("none"), true, Language::Japanese).unwrap_err();
     assert!(error.contains("開けません"), "{error}");
 }
 

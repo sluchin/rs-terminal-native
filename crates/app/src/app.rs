@@ -9,6 +9,7 @@ use eframe::egui::{self, Color32, CursorIcon, Event, Id, Pos2, Rect, Sense, Stro
 use rs_pty::shell::{choices, MingwShell, Shell};
 use rs_terminal_native_core::colors::Theme;
 use rs_terminal_native_core::config::{self, Config};
+use rs_terminal_native_core::language::Language;
 use rs_terminal_native_core::layout::{Command, Direction, Layout, DEFAULT_RATIO};
 use rs_terminal_native_core::session::Session;
 use rs_terminal_native_core::session_log::{self, SessionLog};
@@ -86,6 +87,8 @@ pub struct Settings {
     pub program: Option<PathBuf>,
     /// 見つかった MinGW 系の `bash`. Windows 以外では [`None`] (シェルを選ぶ項目を出さない).
     pub mingw: Option<Vec<MingwShell>>,
+    /// 画面の言語.
+    pub language: Language,
 }
 
 /// 検索の入力欄の上の操作かどうか (端末には届けない).
@@ -211,6 +214,7 @@ impl App {
             choose_log: |_, _| None,
             program: None,
             mingw: None,
+            language: Language::default(),
         };
         Self::with_settings(context, settings, x11)
     }
@@ -225,7 +229,7 @@ impl App {
         settings: Settings,
         x11: bool,
     ) -> Result<Self, String> {
-        let (config, load_error) = match config::load(settings.path.as_deref()) {
+        let (config, load_error) = match config::load(settings.path.as_deref(), settings.language) {
             Ok(config) => (config, None),
             Err(error) => (Config::default(), Some(error)),
         };
@@ -249,6 +253,7 @@ impl App {
             title: String::new(),
             x11,
         };
+        app.tabbar.language = app.settings.language;
         app.configure(config);
         let first = app.spawn()?;
         app.panes.insert(app.layout.active_tab().active_pane, first);
@@ -274,8 +279,8 @@ impl App {
 
     /// 設定を反映する.
     fn configure(&mut self, config: Config) {
-        let (theme, mut errors) = config.theme();
-        let (keymap, key_errors) = Keymap::build(&config.keybindings);
+        let (theme, mut errors) = config.theme(self.settings.language);
+        let (keymap, key_errors) = Keymap::build(&config.keybindings, self.settings.language);
         errors.extend(key_errors);
         self.theme = theme;
         self.keymap = Rc::new(keymap);
@@ -292,7 +297,7 @@ impl App {
 
     /// 設定ファイルを読み直す. 読めないときは, 使っている設定のままにする.
     fn reload(&mut self) {
-        match config::load(self.settings.path.as_deref()) {
+        match config::load(self.settings.path.as_deref(), self.settings.language) {
             Ok(config) => {
                 self.load_error = None;
                 if config != self.config {
@@ -317,21 +322,27 @@ impl App {
                 ..Config::default()
             };
             config
-                .shell(&self.settings.shell, mingw)
+                .shell(&self.settings.shell, mingw, self.settings.language)
                 .and_then(|shell| Pane::spawn(&self.context, &shell, cwd.as_deref()))
                 .inspect_err(|error| {
-                    self.shell_error = Some(format!("シェルを起動できません: {error}"));
+                    self.shell_error = Some(self.settings.language.pick(
+                        format!("シェルを起動できません: {error}"),
+                        format!("Could not start the shell: {error}"),
+                    ));
                 })?
         } else {
             self.config
-                .shell(&self.settings.shell, mingw)
+                .shell(&self.settings.shell, mingw, self.settings.language)
                 .and_then(|shell| Pane::spawn(&self.context, &shell, cwd.as_deref()))
                 .or_else(|error| {
                     if self.config.shell.is_none() {
                         return Err(error);
                     }
                     let pane = Pane::spawn(&self.context, &self.settings.shell, cwd.as_deref())?;
-                    self.shell_error = Some(format!("設定のシェルを起動できません: {error}"));
+                    self.shell_error = Some(self.settings.language.pick(
+                        format!("設定のシェルを起動できません: {error}"),
+                        format!("Could not start the configured shell: {error}"),
+                    ));
                     Ok(pane)
                 })?
         };
@@ -408,7 +419,14 @@ impl App {
                 .arg(NEW_WINDOW)
                 .spawn()
                 .map_err(|e| e.to_string()),
-            None => Err("実行ファイルの場所が分かりません".to_string()),
+            None => Err(self
+                .settings
+                .language
+                .pick(
+                    "実行ファイルの場所が分かりません",
+                    "Unknown executable path",
+                )
+                .to_string()),
         };
         match started {
             Ok(mut child) => {
@@ -417,7 +435,10 @@ impl App {
                 self.window_error = None;
             }
             Err(error) => {
-                self.window_error = Some(format!("新しいウィンドウを開けません ({error})"));
+                self.window_error = Some(self.settings.language.pick(
+                    format!("新しいウィンドウを開けません ({error})"),
+                    format!("Could not open a new window ({error})"),
+                ));
             }
         }
     }
@@ -457,7 +478,7 @@ impl App {
         let (Ok(Some(path)), Some(pane)) = (chosen, self.panes.get(&id)) else {
             return;
         };
-        match session_log::open_log_file(&path, self.config.log_append) {
+        match session_log::open_log_file(&path, self.config.log_append, self.settings.language) {
             Ok(file) => {
                 let clock = self
                     .config
@@ -501,7 +522,7 @@ impl App {
                 let title = terminal.as_ref().and_then(|terminal| terminal.title());
                 TabItem {
                     id: tab.id,
-                    label: tabbar::label(tab.name.as_deref(), title),
+                    label: tabbar::label(tab.name.as_deref(), title, self.settings.language),
                 }
             })
             .collect()
@@ -546,15 +567,16 @@ impl App {
         let mut find = false;
         response.context_menu(|ui| {
             let selected = pane.session.terminal().selected_text();
-            let copy = egui::Button::new("コピー");
+            let language = self.settings.language;
+            let copy = egui::Button::new(language.pick("コピー", "Copy"));
             if ui.add_enabled(selected.is_some(), copy).clicked() {
                 ui.ctx().copy_text(selected.unwrap_or_default());
             }
-            if ui.button("貼り付け").clicked() {
+            if ui.button(language.pick("貼り付け", "Paste")).clicked() {
                 ui.ctx()
                     .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
             }
-            if ui.button("検索").clicked() {
+            if ui.button(language.pick("検索", "Search")).clicked() {
                 find = true;
             }
         });

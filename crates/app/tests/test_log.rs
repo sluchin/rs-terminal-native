@@ -11,6 +11,7 @@ use eframe::App as _;
 use rs_pty::shell::Shell;
 use rs_terminal_native::app::{App, ChooseLog, Settings};
 use rs_terminal_native::tabbar::HEIGHT;
+use rs_terminal_native_core::language::Language;
 use rs_terminal_native_core::layout::Command;
 
 fn shell() -> Shell {
@@ -43,6 +44,7 @@ impl Screen {
             choose_log,
             program: None,
             mingw: None,
+            language: Language::default(),
         };
         let app = App::with_settings(context.clone(), settings, false).unwrap();
         let mut screen = Self { context, app, home };

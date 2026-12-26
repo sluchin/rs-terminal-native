@@ -1,5 +1,6 @@
 #![cfg(unix)]
 
+use rs_terminal_native_core::language::Language;
 use std::sync::mpsc::{channel, Receiver};
 use std::time::{Duration, Instant};
 
@@ -92,7 +93,7 @@ impl std::io::Write for Broken {
 fn records_the_output_until_stopped() {
     let path = std::env::temp_dir().join(format!("rstn-session-log-{}", std::process::id()));
     let (session, changed) = spawn("read a; echo recorded; read b");
-    let file = open_log_file(&path, false).unwrap();
+    let file = open_log_file(&path, false, Language::Japanese).unwrap();
     session.start_log(SessionLog::new(Box::new(file), true, None));
     assert!(session.logging());
     session.write("\r").unwrap();

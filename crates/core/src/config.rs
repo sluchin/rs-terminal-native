@@ -10,6 +10,7 @@ use rs_pty::shell::{resolve, MingwShell, Shell, MINGW_NAMES};
 use serde::Deserialize;
 
 use crate::colors::{Rgb, Theme};
+use crate::language::Language;
 
 /// 文字の大きさの下限.
 pub const MIN_FONT_SIZE: u16 = 6;
@@ -124,12 +125,15 @@ impl Config {
     }
 
     /// 指定の無い文字と背景の色. 解釈できない色は既定にして, 理由も返します.
-    pub fn theme(&self) -> (Theme, Vec<String>) {
+    pub fn theme(&self, language: Language) -> (Theme, Vec<String>) {
         let mut errors = Vec::new();
         let default = Config::default();
         let mut color = |name: &str, value: &str, fallback: &str| {
             Rgb::parse(value).unwrap_or_else(|| {
-                errors.push(format!("設定の色を解釈できません ({name}: {value})"));
+                errors.push(language.pick(
+                    format!("設定の色を解釈できません ({name}: {value})"),
+                    format!("Invalid color in the config ({name}: {value})"),
+                ));
                 Rgb::parse(fallback).unwrap_or_default()
             })
         };
@@ -146,15 +150,23 @@ impl Config {
     ///
     /// * `default` - 設定が無いときのシェル.
     /// * `mingw` - 見つかった MinGW 系の `bash`.
+    /// * `language` - 失敗の理由の言語.
     ///
     /// # Errors
     ///
     /// MinGW 系の名前なのに, 見つからないとき.
-    pub fn shell(&self, default: &Shell, mingw: &[MingwShell]) -> Result<Shell, String> {
+    pub fn shell(
+        &self,
+        default: &Shell,
+        mingw: &[MingwShell],
+        language: Language,
+    ) -> Result<Shell, String> {
         let mut shell = default.clone();
         if let Some(program) = &self.shell {
             if MINGW_NAMES.contains(&program.to_ascii_lowercase().as_str()) {
-                return resolve(Some(program), &self.shell_args, mingw, &default.program);
+                // 失敗するのは見つからないときだけなので, 英語の理由は使わず, 言語に合わせて作る
+                return resolve(Some(program), &self.shell_args, mingw, &default.program)
+                    .map_err(|_| not_found(program, mingw, language));
             }
             shell.program.clone_from(program);
             shell.args.clear();
@@ -179,6 +191,20 @@ impl Config {
     }
 }
 
+/// MinGW 系のシェルが見つからない理由.
+fn not_found(name: &str, mingw: &[MingwShell], language: Language) -> String {
+    let names: Vec<&str> = mingw.iter().map(|shell| shell.name).collect();
+    let found = if names.is_empty() {
+        language.pick("なし", "none").to_string()
+    } else {
+        names.join(", ")
+    };
+    language.pick(
+        format!("シェル {name} が見つかりません (見つかったもの: {found})"),
+        format!("The shell {name} was not found (found: {found})"),
+    )
+}
+
 /// 既定の設定ファイルの場所. 設定ディレクトリが分からなければ [`None`].
 pub fn default_path() -> Option<PathBuf> {
     dirs::config_dir().map(|dir| dir.join("rs-terminal-native").join("config.json"))
@@ -193,7 +219,7 @@ pub fn default_path() -> Option<PathBuf> {
 /// # Errors
 ///
 /// 読めないときと, 書式が正しくないときは, その理由.
-pub fn load(path: Option<&Path>) -> Result<Config, String> {
+pub fn load(path: Option<&Path>, language: Language) -> Result<Config, String> {
     let Some(path) = path else {
         return Ok(Config::default());
     };
@@ -202,13 +228,19 @@ pub fn load(path: Option<&Path>) -> Result<Config, String> {
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Config::default()),
         Err(error) => {
             let path = path.display();
-            return Err(format!("設定ファイルを読めません ({path}): {error}"));
+            return Err(language.pick(
+                format!("設定ファイルを読めません ({path}): {error}"),
+                format!("Could not read the config file ({path}): {error}"),
+            ));
         }
     };
     serde_json::from_str::<Config>(&text)
         .map(Config::sanitized)
         .map_err(|error| {
             let path = path.display();
-            format!("設定ファイルの書式が正しくありません ({path}): {error}")
+            language.pick(
+                format!("設定ファイルの書式が正しくありません ({path}): {error}"),
+                format!("The config file is malformed ({path}): {error}"),
+            )
         })
 }
