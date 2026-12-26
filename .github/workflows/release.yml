@@ -75,9 +75,10 @@ jobs:
         if: runner.os == 'Linux'
         run: install -D -m 755 crates/app/linux/AppRun ~/.cache/.cargo-packager/AppImage/AppRun-x86_64
 
+      # cargo-packager の --out-dir は, crates/app からの相対パスになる
       - name: Package (Linux)
         if: runner.os == 'Linux'
-        run: cargo packager --release -p rs-terminal-native -f deb,appimage --out-dir dist
+        run: cargo packager --release -p rs-terminal-native -f deb,appimage --out-dir ../../dist
 
       - name: Install cargo-generate-rpm
         if: runner.os == 'Linux'
@@ -91,7 +92,7 @@ jobs:
 
       - name: Package (Windows)
         if: runner.os == 'Windows'
-        run: cargo packager --release -p rs-terminal-native -f nsis,wix --out-dir dist
+        run: cargo packager --release -p rs-terminal-native -f nsis,wix --out-dir ../../dist
 
       # インストーラとは別に, exe 単体のポータブル版を作る
       - name: Create the portable zip (Windows)
@@ -103,7 +104,20 @@ jobs:
 
       - name: Package (macOS)
         if: runner.os == 'macOS'
-        run: cargo packager --release -p rs-terminal-native --target universal-apple-darwin -f app,dmg --out-dir dist
+        run: cargo packager --release -p rs-terminal-native --target universal-apple-darwin -f app,dmg --out-dir ../../dist
+
+      # Upload は 1 つでも見つかれば成功するので, 形式ごとに確かめる
+      - name: Check the packages
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Linux) extensions="deb rpm AppImage" ;;
+            Windows) extensions="exe msi zip" ;;
+            macOS) extensions="dmg" ;;
+          esac
+          for extension in $extensions; do
+            ls dist/*."$extension"
+          done
 
       - name: Upload the packages
         uses: actions/upload-artifact@v7
