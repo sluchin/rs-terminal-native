@@ -8,6 +8,23 @@ WebView を使わず、Rust だけで描画するクロスプラットフォー�
 
 試作の段階です。シェルの起動と、入出力の表示 (色と属性を含む)、日本語入力、スクロールバック、マウスでの選択とコピー、貼り付け (Ctrl+Shift+C / V、macOS は Cmd+Shift+C / V)、`vim` などへのマウスの通知、タブと分割、設定ファイル、画面内の検索、ログの記録、ウィンドウの大きさと位置の保存、新しいウィンドウ、Windows のシェルの選択ができます。画面の言語は日本語と英語です。実装の順序と方式は [TODO.md](TODO.md) にあります。
 
+## インストール
+
+[Releases](https://github.com/sluchin/rs-terminal-native/releases) から、OS に合うファイルを入手します。
+
+| OS | ファイル | 入れ方 |
+|:---|:---|:---|
+| Debian、Ubuntu | `.deb` | `sudo apt install ./rs-terminal-native_<版>_amd64.deb` |
+| Fedora など | `.rpm` | `sudo dnf install ./rs-terminal-native-<版>-1.x86_64.rpm` |
+| そのほかの Linux | `.AppImage` | `chmod +x` を付けて実行する |
+| Windows | `-setup.exe` (NSIS) か `.msi` | 実行する |
+| Windows (インストールしない) | `_portable.zip` | 展開して `rs-terminal-native.exe` を実行する |
+| macOS (Apple Silicon、Intel) | `.dmg` | 開いて、アプリを「アプリケーション」に移す |
+
+- Linux は x86_64 で、glibc 2.39 以降 (Ubuntu 24.04、Debian 13、Fedora 40 以降) が必要です。
+- コード署名をしていません。Windows は SmartScreen の画面で「詳細情報」から「実行」を選びます。macOS は一度開こうとしたあと、「システム設定」の「プライバシーとセキュリティ」で「このまま開く」を選びます。
+- macOS では、シェルをログインシェル (`-l`) で起動します。Finder から起動しても `PATH` が設定されます。設定の `shellArgs` を書くと、`-l` の代わりにその引数を渡します。
+
 ## キー操作
 
 macOS は、Ctrl の代わりに Cmd でも操作できます。割り当ては、設定の `keybindings` で変えられます。
@@ -75,11 +92,19 @@ Windows では、タブか「+」の右クリックのメニューに、「`cmd.
 | `shell` | 起動するシェルのパス。起動できなければ、OS の既定を使う | 環境変数 `SHELL` (Windows では `COMSPEC`) |
 | `shellArgs` | シェルに渡す引数 | `[]` |
 | `cwd` | シェルを起動するディレクトリ。先頭の `~` はホームディレクトリ | ホームディレクトリ |
+| `logAppend` | ログを、既にあるファイルの末尾に足す | `true` |
+| `logPlain` | ログから、制御文字を取り除く | `true` |
+| `logTimestamp` | ログの行の頭に、時刻を付ける | `false` |
 | `keybindings` | キーの割り当て。項目は `newTab`、`closePane`、`splitRow`、`splitColumn`、`nextTab`、`prevTab`、`moveTabNext`、`moveTabPrev`、`find`、`copy`、`paste` (空の文字列で外す) | 上の表 |
 
 `shell`、`shellArgs`、`cwd` は、次に開くタブと分割から使います。`logAppend`、`logPlain`、`logTimestamp` は、次に始める記録から使います。
 
-`rs-terminal` との違い: `shell` に MinGW のシェルの名前は書けません。色は 16 進の形だけです。`imeWorkaround` と `checkForUpdates` はありません。
+`keybindings` の値は、`Mod+Shift+T` のように、修飾キーとキーを `+` でつなぎます。
+
+- 修飾キーは `Mod` (Ctrl か Cmd)、`Ctrl`、`Cmd`、`Alt`、`Shift` です。`Mod`、`Ctrl`、`Cmd`、`Alt` のどれかが必要です。
+- キーは、英字、数字、`F1` から `F12`、`PageUp`、`PageDown`、`Home`、`End`、`Tab`、`Enter`、`Space`、`Backspace`、`Delete`、`Insert`、`Up`、`Down`、`Left`、`Right` です。
+
+`rs-terminal` との違い: 色は 16 進の形だけです。`imeWorkaround` と `checkForUpdates` はありません。
 
 ## 実行
 
@@ -107,9 +132,20 @@ cargo tarpaulin
 
 カバレッジは 100% を保ちます (`tarpaulin.toml`)。ウィンドウを開く `main` だけは、対象から除いています。
 
+## リリース
+
+1. `Cargo.toml` の `version` を上げる
+2. `v<版>` の形のタグを push する
+3. GitHub Actions が 3 つの OS のインストーラを作り、下書きのリリースに置く
+4. 内容を確かめて、公開する
+
+タグと `version` が違うと、ビルドは失敗します。パッケージの設定を変えるプルリクエストでは、インストーラを作れることだけを確かめます。インストーラは `cargo-packager`、`rpm` は `cargo-generate-rpm` で作ります。
+
+## 自動テスト
+
 GitHub Actions は、`main` への push とプルリクエストで、整形、clippy、テストを Linux、Windows、macOS で、カバレッジを Linux で確かめます。Windows では、`#![cfg(unix)]` のテストを実行しません。
 
-## 技術構成 (予定)
+## 技術構成
 
 | 役割 | 使うもの |
 |:---|:---|

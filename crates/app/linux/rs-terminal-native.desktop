@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=rs-terminal-native
+Comment=A cross-platform terminal drawn with Rust only
+Comment[ja]=Rust だけで描画する, クロスプラットフォームの端末
+Exec=rs-terminal-native
+Icon=rs-terminal-native
+Terminal=false
+Categories=System;TerminalEmulator;
+StartupWMClass=rs-terminal-native

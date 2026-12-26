@@ -8,3 +8,7 @@ authors = ["Tetsuya Higashi"]
 edition = "2021"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/sluchin/rs-terminal-native"
+
+[profile.release]
+# 配布する実行ファイルを小さくする
+strip = true

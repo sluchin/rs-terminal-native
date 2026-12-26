@@ -7,7 +7,7 @@ use rs_terminal_native::app::{App, Settings, NEW_WINDOW, TITLE};
 use rs_terminal_native::view;
 use rs_terminal_native_core::config::default_path;
 use rs_terminal_native_core::language::Language;
-use rs_terminal_native_core::session::login_shell;
+use rs_terminal_native_core::session::{login_shell, macos_shell};
 
 // OS の保存の画面を出すので, cargo test では確かめられない.
 #[cfg(not(tarpaulin_include))]
@@ -39,6 +39,13 @@ fn main() -> eframe::Result {
     let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(TITLE)
+            // デスクトップ登録用のファイル (`linux/*.desktop`) と同じ名前にする
+            .with_app_id(TITLE)
+            // 読めなければ, アイコンなしで開く
+            .with_icon(
+                eframe::icon_data::from_png_bytes(include_bytes!("../icons/256x256.png"))
+                    .unwrap_or_default(),
+            )
             // 前回の大きさがあれば, `eframe` が置き換える
             .with_inner_size([800.0, 500.0])
             .with_min_inner_size([400.0, 300.0]),
@@ -63,9 +70,16 @@ fn main() -> eframe::Result {
             );
             let mut fonts = fontdb::Database::new();
             fonts.load_system_fonts();
+            let mut shell = login_shell();
+            if cfg!(target_os = "macos") {
+                let has_locale = ["LC_ALL", "LC_CTYPE", "LANG"]
+                    .iter()
+                    .any(|name| std::env::var_os(name).is_some());
+                shell = macos_shell(shell, has_locale);
+            }
             let settings = Settings {
                 path: default_path(),
-                shell: login_shell(),
+                shell,
                 home: dirs::home_dir(),
                 fonts: Some(fonts),
                 choose_log,
