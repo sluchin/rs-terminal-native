@@ -228,3 +228,9 @@ fn reports_the_mouse_to_the_program() {
     frame(&context, &mut app, vec![button(true), button(false), wheel]);
     frames_until(&context, &mut app, |app, _| text(app).contains("len=28"));
 }
+
+#[test]
+fn keeps_only_the_window_geometry_between_runs() {
+    let app = App::new(egui::Context::default(), &sh("read line"), false).unwrap();
+    assert!(!eframe::App::persist_egui_memory(&app));
+}

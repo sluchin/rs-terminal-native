@@ -8,7 +8,7 @@ license.workspace = true
 
 [dependencies]
 dirs = "6"
-eframe = "0.38"
+eframe = { version = "0.38", features = ["persistence"] }
 env_logger = "0.11"
 fontdb = "0.23"
 log = "0.4"

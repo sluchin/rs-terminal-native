@@ -509,6 +509,11 @@ impl App {
 }
 
 impl eframe::App for App {
+    // ウィンドウの大きさ, 位置, 最大化は `eframe` が保存して復元する. 画面の部品の状態は残さない.
+    fn persist_egui_memory(&self) -> bool {
+        false
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         if !self.close_exited() {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
