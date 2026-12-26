@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::mpsc::{channel, Receiver, TryRecvError};
 
 use eframe::egui::{self, Color32, CursorIcon, Event, Id, Pos2, Rect, Sense, StrokeKind};
 use rs_pty::shell::Shell;
@@ -10,6 +11,7 @@ use rs_terminal_native_core::colors::Theme;
 use rs_terminal_native_core::config::{self, Config};
 use rs_terminal_native_core::layout::{Command, Direction, Layout, DEFAULT_RATIO};
 use rs_terminal_native_core::session::Session;
+use rs_terminal_native_core::session_log::{self, SessionLog};
 use rs_terminal_native_core::terminal::Size;
 
 use crate::fonts;
@@ -61,6 +63,9 @@ fn routes(event: &Event, rect: Rect, active: bool, hovered: bool, captured: bool
     }
 }
 
+/// ログの保存先を選ぶ関数. 引数は, 最初に出すファイルの名前と, 最初に開くディレクトリ. やめたら [`None`].
+pub type ChooseLog = fn(String, Option<PathBuf>) -> Option<PathBuf>;
+
 /// アプリケーションを動かす環境.
 #[derive(Debug, Clone)]
 pub struct Settings {
@@ -72,6 +77,8 @@ pub struct Settings {
     pub home: Option<PathBuf>,
     /// 使えるフォント. [`None`] なら, 標準のフォントを使う.
     pub fonts: Option<fontdb::Database>,
+    /// ログの保存先を選ぶ関数. 画面を止めないように, 別のスレッドで呼ぶ.
+    pub choose_log: ChooseLog,
 }
 
 /// 検索の入力欄の上の操作かどうか (端末には届けない).
@@ -159,6 +166,10 @@ pub struct App {
     config_errors: Vec<String>,
     /// 設定のシェルを起動できなかった理由.
     shell_error: Option<String>,
+    /// ログを始められなかった理由.
+    log_error: Option<String>,
+    /// ログの保存先を選んでいる画面の番号と, 選んだ結果を受け取る口.
+    choosing: Option<(u64, Receiver<Option<PathBuf>>)>,
     /// 閉じた知らせ. 内容が変わったら, また表示する.
     dismissed: Vec<String>,
     layout: Layout,
@@ -186,6 +197,7 @@ impl App {
             shell: shell.clone(),
             home: None,
             fonts: None,
+            choose_log: |_, _| None,
         };
         Self::with_settings(context, settings, x11)
     }
@@ -213,6 +225,8 @@ impl App {
             load_error,
             config_errors: Vec::new(),
             shell_error: None,
+            log_error: None,
+            choosing: None,
             dismissed: Vec::new(),
             layout: Layout::default(),
             panes: HashMap::new(),
@@ -237,6 +251,7 @@ impl App {
             .iter()
             .chain(&self.config_errors)
             .chain(&self.shell_error)
+            .chain(&self.log_error)
             .cloned()
             .collect()
     }
@@ -351,6 +366,55 @@ impl App {
             .contains_key(&self.layout.active_tab().active_pane)
     }
 
+    /// 選んでいる画面の記録を, 止めるか, 保存先を選び始める.
+    fn toggle_log(&mut self) {
+        if self.session().logging() {
+            self.session().stop_log();
+            return;
+        }
+        if self.choosing.is_some() {
+            return;
+        }
+        let (sender, receiver) = channel();
+        let (choose, home) = (self.settings.choose_log, self.settings.home.clone());
+        let context = self.context.clone();
+        std::thread::spawn(move || {
+            // 受け取る側が無くなるのは, アプリを終了するときだけ
+            let _ = sender.send(choose(session_log::default_name(), home));
+            context.request_repaint();
+        });
+        self.choosing = Some((self.layout.active_tab().active_pane, receiver));
+    }
+
+    /// ログの保存先が選ばれていたら, 記録を始める.
+    fn start_chosen_log(&mut self) {
+        let Some((id, receiver)) = &self.choosing else {
+            return;
+        };
+        let id = *id;
+        let chosen = receiver.try_recv();
+        if chosen == Err(TryRecvError::Empty) {
+            return;
+        }
+        self.choosing = None;
+        // 選んでいるあいだに閉じた画面は, 記録しない
+        let (Ok(Some(path)), Some(pane)) = (chosen, self.panes.get(&id)) else {
+            return;
+        };
+        match session_log::open_log_file(&path, self.config.log_append) {
+            Ok(file) => {
+                let clock = self
+                    .config
+                    .log_timestamp
+                    .then(|| Box::new(session_log::local_timestamp) as session_log::Clock);
+                let log = SessionLog::new(Box::new(file), self.config.log_plain, clock);
+                pane.session.start_log(log);
+                self.log_error = None;
+            }
+            Err(error) => self.log_error = Some(error),
+        }
+    }
+
     /// 検索の入力欄が受けている間に, 端末にも届ける出来事かどうか.
     fn passes(&self, event: &Event) -> bool {
         match event {
@@ -454,6 +518,7 @@ impl eframe::App for App {
         if ui.input(|i| i.events.contains(&Event::WindowFocused(true))) {
             self.reload();
         }
+        self.start_chosen_log();
         let area = ui.max_rect();
         let (bar, rest) = area.split_top_bottom_at_y(area.top() + tabbar::HEIGHT);
         let mut messages = self.messages();
@@ -482,7 +547,11 @@ impl eframe::App for App {
         let tab = self.layout.active_tab();
         let (active_tab, active) = (tab.id, tab.active_pane);
         let arrangement = panes::arrange(&tab.root, body);
-        let mut commands = self.tabbar.show(ui, bar, &items, active_tab);
+        let logging = self.session().logging();
+        let mut commands = self.tabbar.show(ui, bar, &items, active_tab, logging);
+        if self.tabbar.take_log_toggle() {
+            self.toggle_log();
+        }
         if notice::show(ui, band, &messages) {
             self.dismissed = messages;
             self.context.request_repaint();

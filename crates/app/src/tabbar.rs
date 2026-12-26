@@ -82,12 +82,19 @@ struct Rename {
 #[derive(Debug, Default)]
 pub struct TabBar {
     rename: Option<Rename>,
+    /// 「≡」のメニューで, ログの開始か停止を選んだか.
+    log_toggled: bool,
 }
 
 impl TabBar {
     /// 名前を入力中かどうか (入力中は, キー入力を端末へ送らない).
     pub fn renaming(&self) -> bool {
         self.rename.is_some()
+    }
+
+    /// ログの開始か停止が選ばれていたら `true` を返して, 忘れます.
+    pub fn take_log_toggle(&mut self) -> bool {
+        std::mem::take(&mut self.log_toggled)
     }
 
     /// タブの列を描いて, 行う操作を返します.
@@ -98,7 +105,15 @@ impl TabBar {
     /// * `bar` - タブの列の範囲.
     /// * `items` - 並べた順のタブ.
     /// * `active` - 選んでいるタブの番号.
-    pub fn show(&mut self, ui: &mut Ui, bar: Rect, items: &[TabItem], active: u64) -> Vec<Command> {
+    /// * `logging` - 選んでいる画面の出力を記録中か.
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        bar: Rect,
+        items: &[TabItem],
+        active: u64,
+        logging: bool,
+    ) -> Vec<Command> {
         let mut commands = Vec::new();
         ui.painter().rect_filled(bar, 0.0, BAR);
         let rects = tab_rects(bar, items.len());
@@ -170,6 +185,14 @@ impl TabBar {
         Popup::menu(&response).show(|ui| {
             if ui.button("新しいタブ").clicked() {
                 commands.push(Command::NewTab);
+            }
+            let log = if logging {
+                "ログを停止"
+            } else {
+                "ログを開始..."
+            };
+            if ui.button(log).clicked() {
+                self.log_toggled = true;
             }
         });
         commands

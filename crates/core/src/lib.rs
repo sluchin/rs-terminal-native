@@ -16,5 +16,7 @@ pub mod paste;
 pub mod search;
 /// シェルを起動して, その出力を端末の状態に反映するモジュール.
 pub mod session;
+/// 端末の出力をファイルへ記録するモジュール.
+pub mod session_log;
 /// 端末の状態 (画面の文字とカーソル) を持つモジュール.
 pub mod terminal;
