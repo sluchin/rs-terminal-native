@@ -42,6 +42,7 @@ impl Screen {
             fonts: None,
             choose_log,
             program: None,
+            mingw: None,
         };
         let app = App::with_settings(context.clone(), settings, false).unwrap();
         let mut screen = Self { context, app, home };

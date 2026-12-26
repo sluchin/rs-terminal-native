@@ -69,6 +69,7 @@ fn open_window(program: Option<PathBuf>) -> Vec<String> {
         fonts: None,
         choose_log: |_, _| None,
         program,
+        mingw: None,
     };
     let mut app = App::with_settings(context.clone(), settings, false).unwrap();
     frame(&context, &mut app, Vec::new());

@@ -41,6 +41,7 @@ impl Directory {
             fonts: Some(fonts),
             choose_log: |_, _| None,
             program: None,
+            mingw: None,
         }
     }
 }
