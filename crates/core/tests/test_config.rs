@@ -65,24 +65,12 @@ fn chooses_the_shell_and_the_directory() {
         env: Vec::new(),
     };
     let mut config = Config::default();
-    assert_eq!(
-        config
-            .shell(&default, &[], Language::Japanese)
-            .unwrap()
-            .args,
-        ["-l"]
-    );
+    assert_eq!(config.shell(&default, &[]).unwrap().args, ["-l"]);
     config.shell = Some("zsh".to_string());
-    let shell = config.shell(&default, &[], Language::Japanese).unwrap();
+    let shell = config.shell(&default, &[]).unwrap();
     assert_eq!((shell.program.as_str(), shell.args.len()), ("zsh", 0));
     config.shell_args = vec!["-i".to_string()];
-    assert_eq!(
-        config
-            .shell(&default, &[], Language::Japanese)
-            .unwrap()
-            .args,
-        ["-i"]
-    );
+    assert_eq!(config.shell(&default, &[]).unwrap().args, ["-i"]);
 
     let home = directory("home");
     std::fs::create_dir_all(home.join("work")).unwrap();
@@ -122,23 +110,11 @@ fn resolves_the_names_of_mingw_shells() {
         shell: Some("UCRT64".to_string()),
         ..Config::default()
     };
-    let shell = config.shell(&default, &mingw, Language::Japanese).unwrap();
+    let shell = config.shell(&default, &mingw).unwrap();
     assert_eq!(shell.program, "/msys64/usr/bin/bash.exe");
     assert_eq!(shell.args, ["--login", "-i"]);
     assert!(shell
         .env
         .contains(&("MSYSTEM".to_string(), "UCRT64".to_string())));
-    let error = |mingw: &[MingwShell], language| config.shell(&default, mingw, language);
-    assert_eq!(
-        error(&[], Language::Japanese).unwrap_err(),
-        "シェル UCRT64 が見つかりません (見つかったもの: なし)"
-    );
-    let other = [MingwShell {
-        name: "git-bash",
-        ..mingw[0].clone()
-    }];
-    assert_eq!(
-        error(&other, Language::English).unwrap_err(),
-        "The shell UCRT64 was not found (found: git-bash)"
-    );
+    assert!(config.shell(&default, &[]).is_err());
 }

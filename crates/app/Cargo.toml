@@ -20,3 +20,6 @@ sys-locale = "0.3"
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(tarpaulin_include)'] }
 
+[target."cfg(unix)".dependencies]
+libc = "0.2"
+

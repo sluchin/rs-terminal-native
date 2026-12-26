@@ -6,6 +6,7 @@
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+use rs_pty::error::PtyError;
 use rs_pty::shell::{resolve, MingwShell, Shell, MINGW_NAMES};
 use serde::Deserialize;
 
@@ -150,23 +151,15 @@ impl Config {
     ///
     /// * `default` - 設定が無いときのシェル.
     /// * `mingw` - 見つかった MinGW 系の `bash`.
-    /// * `language` - 失敗の理由の言語.
     ///
     /// # Errors
     ///
     /// MinGW 系の名前なのに, 見つからないとき.
-    pub fn shell(
-        &self,
-        default: &Shell,
-        mingw: &[MingwShell],
-        language: Language,
-    ) -> Result<Shell, String> {
+    pub fn shell(&self, default: &Shell, mingw: &[MingwShell]) -> Result<Shell, PtyError> {
         let mut shell = default.clone();
         if let Some(program) = &self.shell {
             if MINGW_NAMES.contains(&program.to_ascii_lowercase().as_str()) {
-                // 失敗するのは見つからないときだけなので, 英語の理由は使わず, 言語に合わせて作る
-                return resolve(Some(program), &self.shell_args, mingw, &default.program)
-                    .map_err(|_| not_found(program, mingw, language));
+                return resolve(Some(program), &self.shell_args, mingw, &default.program);
             }
             shell.program.clone_from(program);
             shell.args.clear();
@@ -189,20 +182,6 @@ impl Config {
         };
         path.filter(|path| path.is_dir()).or(home)
     }
-}
-
-/// MinGW 系のシェルが見つからない理由.
-fn not_found(name: &str, mingw: &[MingwShell], language: Language) -> String {
-    let names: Vec<&str> = mingw.iter().map(|shell| shell.name).collect();
-    let found = if names.is_empty() {
-        language.pick("なし", "none").to_string()
-    } else {
-        names.join(", ")
-    };
-    language.pick(
-        format!("シェル {name} が見つかりません (見つかったもの: {found})"),
-        format!("The shell {name} was not found (found: {found})"),
-    )
 }
 
 /// 既定の設定ファイルの場所. 設定ディレクトリが分からなければ [`None`].

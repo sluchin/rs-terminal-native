@@ -6,6 +6,7 @@ use std::rc::Rc;
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 
 use eframe::egui::{self, Color32, CursorIcon, Event, Id, Pos2, Rect, Sense, StrokeKind};
+use rs_pty::error::PtyError;
 use rs_pty::shell::{choices, MingwShell, Shell};
 use rs_terminal_native_core::colors::Theme;
 use rs_terminal_native_core::config::{self, Config};
@@ -35,7 +36,7 @@ const DIVIDER_COLOR: Color32 = Color32::from_gray(70);
 const ACTIVE_COLOR: Color32 = Color32::from_rgb(36, 114, 200);
 
 /// 失敗をログに出します (端末の操作の失敗は, 続けて使えるので, 止めない).
-pub fn report(result: Result<(), String>) {
+pub fn report<E: std::fmt::Display>(result: Result<(), E>) {
     if let Err(error) = result {
         log::warn!("{error}");
     }
@@ -116,7 +117,7 @@ struct Pane {
 
 impl Pane {
     /// シェルを起動する.
-    fn spawn(context: &egui::Context, shell: &Shell, cwd: Option<&Path>) -> Result<Self, String> {
+    fn spawn(context: &egui::Context, shell: &Shell, cwd: Option<&Path>) -> Result<Self, PtyError> {
         let context = context.clone();
         let session = Session::spawn(shell, cwd, INITIAL_SIZE, move || {
             context.request_repaint();
@@ -255,7 +256,9 @@ impl App {
         };
         app.tabbar.language = app.settings.language;
         app.configure(config);
-        let first = app.spawn()?;
+        let first = app
+            .spawn()
+            .map_err(|error| app.settings.language.pty_error(&error))?;
         app.panes.insert(app.layout.active_tab().active_pane, first);
         Ok(app)
     }
@@ -311,7 +314,7 @@ impl App {
 
     /// 設定のシェルで, 画面を作る. 起動できなければ, 既定のシェルを使う.
     /// メニューでシェルを選んだときは, そのシェルだけを使う.
-    fn spawn(&mut self) -> Result<Pane, String> {
+    fn spawn(&mut self) -> Result<Pane, PtyError> {
         let cwd = self.config.directory(self.settings.home.clone());
         let mingw = self.settings.mingw.as_deref().unwrap_or_default();
         let mut pane = if let Some(chosen) = self.chosen_shell.take() {
@@ -322,17 +325,14 @@ impl App {
                 ..Config::default()
             };
             config
-                .shell(&self.settings.shell, mingw, self.settings.language)
+                .shell(&self.settings.shell, mingw)
                 .and_then(|shell| Pane::spawn(&self.context, &shell, cwd.as_deref()))
                 .inspect_err(|error| {
-                    self.shell_error = Some(self.settings.language.pick(
-                        format!("シェルを起動できません: {error}"),
-                        format!("Could not start the shell: {error}"),
-                    ));
+                    self.shell_error = Some(self.settings.language.pty_error(error));
                 })?
         } else {
             self.config
-                .shell(&self.settings.shell, mingw, self.settings.language)
+                .shell(&self.settings.shell, mingw)
                 .and_then(|shell| Pane::spawn(&self.context, &shell, cwd.as_deref()))
                 .or_else(|error| {
                     if self.config.shell.is_none() {
@@ -340,8 +340,11 @@ impl App {
                     }
                     let pane = Pane::spawn(&self.context, &self.settings.shell, cwd.as_deref())?;
                     self.shell_error = Some(self.settings.language.pick(
-                        format!("設定のシェルを起動できません: {error}"),
-                        format!("Could not start the configured shell: {error}"),
+                        format!(
+                            "設定のシェルを使えません: {}",
+                            self.settings.language.pty_error(&error)
+                        ),
+                        format!("Could not use the configured shell: {error}"),
                     ));
                     Ok(pane)
                 })?
