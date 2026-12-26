@@ -129,7 +129,7 @@ rs-terminal-native/
 - [x] 新しいウィンドウ (別のプロセスとして起動する)
 - [x] Windows のシェルの選択 (`cmd.exe`、MSYS2、Git Bash など)
 - [x] 画面の言語 (環境変数、無ければ OS の表示言語)
-- [ ] 「rs-terminal-native について」
+- [x] 「rs-terminal-native について」
 
 設定ファイルは `rsterminal` とは別のディレクトリに置く。
 

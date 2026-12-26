@@ -1,5 +1,7 @@
 //! rs-terminal-native の画面 (`egui`).
 
+/// 「rs-terminal-native について」のモジュール.
+pub mod about;
 /// アプリケーションの画面のモジュール.
 pub mod app;
 /// 設定のフォントを読み込むモジュール.
