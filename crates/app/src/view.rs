@@ -37,10 +37,9 @@ pub fn scrollbar_rect(area: Rect, screen: &Screen) -> Option<Rect> {
         .min(area.height());
     let above = (screen.history - screen.offset) as f32 / screen.history as f32;
     let top = area.top() + (area.height() - height) * above;
-    Some(Rect::from_min_size(
-        Pos2::new(area.right() - SCROLLBAR_WIDTH, top),
-        Vec2::new(SCROLLBAR_WIDTH, height),
-    ))
+    let min = Pos2::new(area.right() - SCROLLBAR_WIDTH, top);
+    let size = Vec2::new(SCROLLBAR_WIDTH, height);
+    Some(Rect::from_min_size(min, size))
 }
 
 /// 表示する色にします.
