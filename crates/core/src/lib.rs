@@ -14,6 +14,8 @@ pub mod layout;
 pub mod mouse_report;
 /// 貼り付ける文字列を, 端末へ送る形にするモジュール.
 pub mod paste;
+/// 貼り付けの履歴を保存するモジュール.
+pub mod paste_history;
 /// 画面と履歴の中の文字列を探すモジュール.
 pub mod search;
 /// シェルを起動して, その出力を端末の状態に反映するモジュール.

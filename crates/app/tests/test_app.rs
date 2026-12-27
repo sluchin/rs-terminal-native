@@ -160,7 +160,8 @@ fn selects_copies_and_pastes() {
     let settled = commands(&mut app, vec![button(1.0, true), button(5000.0, false)]);
     assert!(matches!(
         &settled[..],
-        [OutputCommand::TextSelectionSettled(t)] if t.starts_with("hello")
+        [OutputCommand::TextSelectionSettled(t), OutputCommand::CopyText(copied)]
+            if t.starts_with("hello") && t == copied
     ));
 
     let shift = Modifiers {

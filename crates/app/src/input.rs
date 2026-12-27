@@ -37,6 +37,8 @@ pub struct Actions {
     pub paste: bool,
     /// 検索の入力欄を開く.
     pub find: bool,
+    /// 貼り付けの履歴を開く.
+    pub history: bool,
     /// プログラムへ通知する, ホイールの目盛りの数 (正の数は上).
     pub wheel: i32,
     /// タブと画面を変える操作 (順に行う).
@@ -62,7 +64,17 @@ impl Input {
         let mut actions = Actions::default();
         let out = &mut actions.data;
         let reports = modes.mouse.is_some() && !modifiers.shift;
+        // 直前に押したキーが Alt を伴うか. そのキーの文字は, 続けて届く
+        let mut alt_key = false;
         for event in events {
+            if let Event::Key {
+                pressed: true,
+                modifiers,
+                ..
+            } = event
+            {
+                alt_key = modifiers.alt;
+            }
             match event {
                 Event::Ime(ImeEvent::Preedit { text, .. }) => {
                     self.preedit.clone_from(text);
@@ -76,7 +88,7 @@ impl Input {
                     out.push_str(text);
                 }
                 // Alt と押した文字は, キーの出来事で送る
-                Event::Text(text) if !modifiers.alt => out.push_str(text),
+                Event::Text(text) if !modifiers.alt && !alt_key => out.push_str(text),
                 // プログラムがマウスを要求している間の中クリックは, 貼り付けない
                 Event::MiddleClickPaste { .. } if reports => {}
                 Event::Paste(text) | Event::MiddleClickPaste { text, .. } => {
@@ -101,6 +113,7 @@ impl Input {
                             Action::Copy => actions.copy = true,
                             Action::Paste => actions.paste = true,
                             Action::Find => actions.find = true,
+                            Action::History => actions.history = true,
                         }
                     }
                 }

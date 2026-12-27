@@ -25,6 +25,36 @@ const TEXT: Color32 = Color32::from_rgb(212, 212, 212);
 /// 落とす先を示す色.
 const TARGET: Color32 = Color32::from_rgb(36, 114, 200);
 
+/// タブの右クリックのメニューで選ぶ, そのタブの画面への操作.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TabAction {
+    /// 検索の入力欄を開く.
+    Find,
+    /// 選んでいる文字列をコピーする.
+    Copy,
+    /// クリップボードから貼り付ける.
+    Paste,
+    /// 全ての文字を選ぶ.
+    SelectAll,
+    /// 選択を解除する.
+    ClearSelection,
+    /// 端末の状態を元に戻す.
+    Reset,
+    /// 状態を元に戻して, 画面とスクロールバックを消す.
+    ResetAndClear,
+}
+
+/// メニューの右に出すキー. 割り当てが無ければ, 空.
+#[derive(Debug, Default, Clone)]
+pub struct Shortcuts {
+    /// 検索.
+    pub find: String,
+    /// コピー.
+    pub copy: String,
+    /// 貼り付け.
+    pub paste: String,
+}
+
 /// 表示するタブ.
 #[derive(Debug, Clone)]
 pub struct TabItem {
@@ -32,6 +62,8 @@ pub struct TabItem {
     pub id: u64,
     /// 表示する名前.
     pub label: String,
+    /// 画面の文字を選んでいるか (「コピー」と「選択解除」を選べるか).
+    pub selected: bool,
 }
 
 /// タブに出す名前を決めます. 手で付けた名前, 端末のタイトル, 「ターミナル」(英語は `Terminal`) の順に使います.
@@ -87,6 +119,10 @@ pub struct TabBar {
     /// メニューの言語.
     pub language: Language,
     rename: Option<Rename>,
+    /// 右クリックのメニューに出すキー.
+    pub shortcuts: Shortcuts,
+    /// 右クリックのメニューで選んだ操作と, そのタブ.
+    tab_action: Option<(u64, TabAction)>,
     /// 「≡」のメニューで, ログの開始か停止を選んだか.
     log_toggled: bool,
     /// 「≡」のメニューで, 新しいウィンドウを選んだか.
@@ -95,12 +131,19 @@ pub struct TabBar {
     shell_requested: Option<String>,
     /// 「≡」のメニューで, 「〜について」を選んだか.
     about_requested: bool,
+    /// 「≡」のメニューで, 貼り付けの履歴を選んだか.
+    history_requested: bool,
 }
 
 impl TabBar {
     /// 名前を入力中かどうか (入力中は, キー入力を端末へ送らない).
     pub fn renaming(&self) -> bool {
         self.rename.is_some()
+    }
+
+    /// タブの画面への操作が選ばれていたら返して, 忘れます.
+    pub fn take_tab_action(&mut self) -> Option<(u64, TabAction)> {
+        self.tab_action.take()
     }
 
     /// ログの開始か停止が選ばれていたら `true` を返して, 忘れます.
@@ -116,6 +159,11 @@ impl TabBar {
     /// 新しいタブに使うシェルが選ばれていたら返して, 忘れます.
     pub fn take_shell_request(&mut self) -> Option<String> {
         self.shell_requested.take()
+    }
+
+    /// 貼り付けの履歴が選ばれていたら `true` を返して, 忘れます.
+    pub fn take_history_request(&mut self) -> bool {
+        std::mem::take(&mut self.history_requested)
     }
 
     /// 「〜について」が選ばれていたら `true` を返して, 忘れます.
@@ -171,6 +219,58 @@ impl TabBar {
                 }
             }
             response.context_menu(|ui| {
+                let keys = self.shortcuts.clone();
+                let selected = item.selected;
+                let actions = [
+                    (
+                        language.pick("検索", "Search"),
+                        TabAction::Find,
+                        true,
+                        keys.find,
+                    ),
+                    (
+                        language.pick("コピー", "Copy"),
+                        TabAction::Copy,
+                        selected,
+                        keys.copy,
+                    ),
+                    (
+                        language.pick("貼り付け", "Paste"),
+                        TabAction::Paste,
+                        true,
+                        keys.paste,
+                    ),
+                    (
+                        language.pick("すべて選択", "Select all"),
+                        TabAction::SelectAll,
+                        true,
+                        String::new(),
+                    ),
+                    (
+                        language.pick("選択解除", "Clear selection"),
+                        TabAction::ClearSelection,
+                        selected,
+                        String::new(),
+                    ),
+                    (
+                        language.pick("リセット", "Reset"),
+                        TabAction::Reset,
+                        true,
+                        String::new(),
+                    ),
+                    (
+                        language.pick("リセットしてクリア", "Reset and clear"),
+                        TabAction::ResetAndClear,
+                        true,
+                        String::new(),
+                    ),
+                ];
+                for (label, action, enabled, key) in actions {
+                    let button = egui::Button::new(label).shortcut_text(key);
+                    if ui.add_enabled(enabled, button).clicked() {
+                        self.tab_action = Some((item.id, action));
+                    }
+                }
                 if ui
                     .button(language.pick("タイトルを設定", "Set title"))
                     .clicked()
@@ -181,21 +281,16 @@ impl TabBar {
                         focused: false,
                     });
                 }
+                let others =
+                    egui::Button::new(language.pick("他のタブを閉じる", "Close other tabs"));
+                if ui.add_enabled(items.len() > 1, others).clicked() {
+                    commands.push(Command::CloseOthers(item.id));
+                }
                 if ui
                     .button(language.pick("タブを閉じる", "Close tab"))
                     .clicked()
                 {
                     commands.push(Command::CloseTab(item.id));
-                }
-                let right =
-                    egui::Button::new(language.pick("右のタブを閉じる", "Close tabs to the right"));
-                if ui.add_enabled(index + 1 < items.len(), right).clicked() {
-                    commands.push(Command::CloseRight(item.id));
-                }
-                let others =
-                    egui::Button::new(language.pick("他のタブを閉じる", "Close other tabs"));
-                if ui.add_enabled(items.len() > 1, others).clicked() {
-                    commands.push(Command::CloseOthers(item.id));
                 }
                 self.shell_items(ui, shells);
             });
@@ -236,10 +331,14 @@ impl TabBar {
             {
                 self.window_requested = true;
             }
+            let history = language.pick("貼り付けの履歴", "Paste history");
+            if ui.button(history).clicked() {
+                self.history_requested = true;
+            }
             let log = if logging {
                 language.pick("ログを停止", "Stop logging")
             } else {
-                language.pick("ログを開始...", "Start logging...")
+                language.pick("ログを開始", "Start logging")
             };
             if ui.button(log).clicked() {
                 self.log_toggled = true;

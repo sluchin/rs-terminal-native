@@ -236,7 +236,7 @@ fn closes_tabs_from_the_menu() {
     s.frame(Vec::new());
     let tabs = s.tabs();
     s.right_click(tab(0));
-    s.choose("右のタブを閉じる");
+    s.choose("他のタブを閉じる");
     assert_eq!(s.tabs(), [tabs[0]]);
 
     s.app.apply(Command::NewTab);
@@ -339,42 +339,30 @@ fn keeps_the_size_of_hidden_tabs() {
 }
 
 #[test]
-fn copies_and_pastes_from_the_pane_menu() {
+fn copies_on_selection_and_pastes_with_the_right_button() {
     let mut s = Screen::new("echo hello; read line");
     let pane = s.active_pane();
     s.until(|s, _| s.size(pane).1.contains("hello"));
     let at = pos2(2.0, HEIGHT + 2.0);
-    // 何も選んでいないので, コピーは押せない
-    s.right_click(pos2(300.0, 300.0));
-    let output = s.choose("コピー");
-    assert!(commands(&output).is_empty());
-    s.key(Key::Escape, Modifiers::NONE);
+    let end = pos2(700.0, HEIGHT + 2.0);
+    s.press(at, PointerButton::Primary, true);
+    s.frame(vec![Event::PointerMoved(end)]);
+    let output = s.press(end, PointerButton::Primary, false);
+    assert!(commands(&output).iter().any(|command| matches!(
+        command,
+        egui::OutputCommand::CopyText(t) if t.starts_with("hello")
+    )));
 
-    s.drag(at, pos2(700.0, HEIGHT + 2.0));
-    s.right_click(pos2(300.0, 300.0));
-    let pos = s.find("コピー").unwrap();
-    s.press(pos, PointerButton::Primary, true);
-    let output = s.press(pos, PointerButton::Primary, false);
-    assert!(matches!(
-        commands(&output),
-        [egui::OutputCommand::CopyText(t)] if t.starts_with("hello")
-    ));
-
-    s.right_click(pos2(300.0, 300.0));
-    let pos = s.find("貼り付け").unwrap();
-    s.press(pos, PointerButton::Primary, true);
-    let output = s.press(pos, PointerButton::Primary, false);
-    let sent = &output.viewport_output[&ViewportId::ROOT].commands;
-    assert!(sent.contains(&ViewportCommand::RequestPaste));
-}
-
-#[test]
-fn leaves_the_right_click_to_the_program() {
-    let mut s = Screen::new("printf '\\033[?1000hready'; read line");
-    let pane = s.active_pane();
-    s.until(|s, _| s.size(pane).1.contains("ready"));
-    s.right_click(pos2(300.0, 300.0));
-    assert!(s.find("貼り付け").is_none());
+    // 右クリックは, メニューを出さずに, 貼り付けを求める
+    let output = s.press(pos2(300.0, 300.0), PointerButton::Secondary, true);
+    let requested = output.viewport_output.values().any(|viewport| {
+        viewport
+            .commands
+            .contains(&egui::ViewportCommand::RequestPaste)
+    });
+    assert!(requested);
+    s.press(pos2(300.0, 300.0), PointerButton::Secondary, false);
+    assert!(s.find("検索").is_none());
 }
 
 #[test]
@@ -472,12 +460,86 @@ fn searches_the_pane() {
 }
 
 #[test]
-fn opens_the_search_from_the_menu() {
+fn opens_the_search_with_the_key() {
     let mut s = Screen::new("read line");
-    s.right_click(pos2(300.0, 300.0));
-    s.choose("検索");
+    s.key(Key::F, shift());
     s.frame(Vec::new());
     assert!(s.find("Aa").is_some());
     s.click(pos2(WIDTH - HEIGHT / 2.0, HEIGHT * 1.5));
     assert!(s.find("Aa").is_none());
+}
+
+#[test]
+fn selects_and_copies_everything_from_the_tab_menu() {
+    let mut s = Screen::new("printf 'first\\r\\nsecond\\r\\n'; read line");
+    let pane = s.active_pane();
+    s.until(|s, _| s.size(pane).1.contains("second"));
+    s.app.apply(Command::NewTab);
+    s.frame(Vec::new());
+    s.right_click(tab(0));
+    let pos = s.find("すべて選択").unwrap();
+    s.press(pos, PointerButton::Primary, true);
+    let output = s.press(pos, PointerButton::Primary, false);
+    assert_eq!(s.active_pane(), pane, "選んだタブに切り替わる");
+    assert!(matches!(
+        commands(&output),
+        [egui::OutputCommand::CopyText(t)] if t.trim_end() == "first\nsecond"
+    ));
+}
+
+#[test]
+fn copies_nothing_from_an_empty_screen() {
+    let mut s = Screen::new("read line");
+    s.right_click(tab(0));
+    let output = s.choose("すべて選択");
+    assert!(commands(&output).is_empty());
+}
+
+#[test]
+fn works_on_the_pane_from_the_tab_menu() {
+    let mut s = Screen::new("printf 'hello\\r\\n'; read line; echo got-$line; read x");
+    let pane = s.active_pane();
+    s.until(|s, _| s.size(pane).1.contains("hello"));
+    let menu = |s: &mut Screen, item: &str| {
+        s.right_click(tab(0));
+        s.choose(item)
+    };
+    let selected = |s: &Screen| s.app.session().terminal().selected_text();
+
+    // キーを右に出す. 何も選んでいないので, コピーと選択解除は押せない
+    s.right_click(tab(0));
+    for text in ["Ctrl+Shift+F", "Ctrl+Shift+C", "Ctrl+Shift+V"] {
+        assert!(s.find(text).is_some(), "{text}");
+    }
+    assert!(commands(&s.choose("コピー")).is_empty());
+    s.key(Key::Escape, Modifiers::NONE);
+
+    menu(&mut s, "すべて選択");
+    assert!(selected(&s).is_some());
+    s.right_click(tab(0));
+    let pos = s.find("コピー").unwrap();
+    s.press(pos, PointerButton::Primary, true);
+    let output = s.press(pos, PointerButton::Primary, false);
+    assert!(matches!(
+        commands(&output),
+        [egui::OutputCommand::CopyText(t)] if t.starts_with("hello")
+    ));
+    menu(&mut s, "選択解除");
+    assert_eq!(selected(&s), None);
+
+    s.right_click(tab(0));
+    let pos = s.find("貼り付け").unwrap();
+    s.press(pos, PointerButton::Primary, true);
+    let output = s.press(pos, PointerButton::Primary, false);
+    let sent = &output.viewport_output[&ViewportId::ROOT].commands;
+    assert!(sent.contains(&ViewportCommand::RequestPaste));
+
+    menu(&mut s, "リセット");
+    assert!(s.size(pane).1.contains("hello"));
+    menu(&mut s, "リセットしてクリア");
+    assert!(!s.size(pane).1.contains("hello"));
+
+    menu(&mut s, "検索");
+    s.frame(Vec::new());
+    assert!(s.find("Aa").is_some());
 }

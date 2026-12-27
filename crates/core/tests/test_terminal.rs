@@ -264,3 +264,21 @@ fn limits_the_scrollback() {
     terminal.set_scrollback(0);
     assert_eq!(terminal.screen(Theme::default()).history, 0);
 }
+
+#[test]
+fn resets_the_state_and_keeps_or_clears_the_text() {
+    let mut terminal = Terminal::new(SIZE);
+    terminal.advance(b"kept\r\n\x1b[?1000h\x1b[?2004h\x1b(0");
+    assert!(terminal.modes().mouse.is_some());
+    terminal.reset();
+    assert!(terminal.modes().mouse.is_none());
+    assert!(!terminal.modes().bracketed_paste);
+    terminal.advance(b"q");
+    terminal.select_all();
+    assert!(terminal.has_selection());
+    assert_eq!(terminal.selected_text().unwrap().trim_end(), "kept\nq");
+    terminal.reset_and_clear();
+    assert!(!terminal.has_selection());
+    terminal.select_all();
+    assert_eq!(terminal.selected_text().unwrap().trim(), "");
+}

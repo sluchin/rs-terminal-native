@@ -49,6 +49,8 @@ pub enum Action {
     Scroll(Scroll),
     /// 選び終わった.
     Finish,
+    /// クリップボードから貼り付ける.
+    Paste,
     /// プログラムへ送る.
     Report(String),
 }
@@ -56,6 +58,8 @@ pub enum Action {
 /// マウスの状態.
 #[derive(Debug, Default)]
 pub struct Mouse {
+    /// 右クリックで貼り付けるかどうか.
+    pub right_click_paste: bool,
     /// ドラッグ中なら, マウスの位置.
     drag: Option<Pos2>,
     /// 直前のクリックの時刻, 位置, 続けた回数.
@@ -99,6 +103,14 @@ impl Mouse {
                 continue;
             }
             match event {
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Secondary,
+                    pressed: true,
+                    ..
+                } if self.right_click_paste && grid.area.contains(*pos) => {
+                    actions.push(Action::Paste);
+                }
                 Event::PointerButton {
                     pos,
                     button: PointerButton::Primary,
@@ -167,7 +179,9 @@ impl Mouse {
                 ..
             } => {
                 self.pointer = *pos;
-                let Some(code) = report_button(*button) else {
+                // 貼り付けに使う右ボタンは, 渡さない. 渡すと, アプリの側でも貼り付けることがある
+                let pastes = self.right_click_paste && *button == PointerButton::Secondary;
+                let Some(code) = report_button(*button).filter(|_| !pastes) else {
                     return false;
                 };
                 if !wanted || !grid.area.contains(*pos) {

@@ -241,3 +241,16 @@ fn operates_tabs_and_panes_with_shortcuts() {
     let actions = Input::default().translate(&events, command, Modes::default(), CELL_HEIGHT);
     assert!(actions.commands.is_empty());
 }
+
+#[test]
+fn drops_the_text_of_an_alt_key_released_before_the_frame() {
+    // Alt をすぐ離すと, 描画の時点の修飾キーには Alt が無い
+    let copy = [key(Key::W, Modifiers::ALT), Event::Text("w".to_string())];
+    assert_eq!(send(&copy), "\x1bw");
+    let next = [
+        key(Key::W, Modifiers::ALT),
+        key(Key::E, Modifiers::NONE),
+        Event::Text("e".to_string()),
+    ];
+    assert_eq!(send(&next), "\x1bwe");
+}

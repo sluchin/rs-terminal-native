@@ -125,7 +125,7 @@ fn records_from_the_menu_and_stops() {
         Some(home?.join("out.log"))
     });
     let path = screen.home.join("out.log");
-    screen.choose("ログを開始...");
+    screen.choose("ログを開始");
     screen.until(|app| app.session().logging());
     screen.app.session().write("abc\r").unwrap();
     screen.until(|_| {
@@ -140,7 +140,7 @@ fn records_from_the_menu_and_stops() {
 #[test]
 fn does_nothing_when_the_dialog_is_cancelled() {
     let mut screen = Screen::new("cancel", |_, _| None);
-    screen.choose("ログを開始...");
+    screen.choose("ログを開始");
     std::thread::sleep(Duration::from_millis(100));
     screen.frame(Vec::new());
     assert!(!screen.app.session().logging());
@@ -151,7 +151,7 @@ fn does_nothing_when_the_dialog_is_cancelled() {
 fn reports_a_file_that_cannot_be_opened() {
     // ディレクトリは, ログのファイルとして開けない
     let mut screen = Screen::new("error", |_, home| home);
-    screen.choose("ログを開始...");
+    screen.choose("ログを開始");
     screen.until(|app| !app.messages().is_empty());
     assert!(screen.app.messages()[0].contains("開けません"));
     assert!(!screen.app.session().logging());
@@ -167,8 +167,8 @@ fn ignores_a_second_request_and_a_closed_pane() {
     screen.app.apply(Command::NewTab);
     screen.frame(Vec::new());
     let id = screen.app.layout().active_tab().active_pane;
-    screen.choose("ログを開始...");
-    screen.choose("ログを開始...");
+    screen.choose("ログを開始");
+    screen.choose("ログを開始");
     screen.app.apply(Command::ClosePane(id));
     std::thread::sleep(Duration::from_millis(1700));
     screen.frame(Vec::new());
@@ -181,7 +181,7 @@ fn records_nothing_without_a_dialog() {
     // 設定を使わない作り方は, 保存の画面を持たない
     screen.app = App::new(screen.context.clone(), &shell(), false).unwrap();
     screen.frame(Vec::new());
-    screen.choose("ログを開始...");
+    screen.choose("ログを開始");
     std::thread::sleep(Duration::from_millis(100));
     screen.frame(Vec::new());
     assert!(!screen.app.session().logging());

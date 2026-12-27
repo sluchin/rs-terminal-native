@@ -208,6 +208,13 @@ fn config(scrollback: usize) -> Config {
     }
 }
 
+/// 「リセット」で端末に与える指示. 順に, スクロールする範囲 (カーソルの位置は保つ), 文字集合,
+/// 色と属性, カーソルの表示, マウスとフォーカスの通知, 貼り付けの囲み, 矢印とテンキー, 原点, 挿入,
+/// 折り返し, 代替画面.
+const RESET: &[u8] = b"\x1b7\x1b[r\x1b8\x1b(B\x1b)B\x0f\x1b[0m\x1b[?25h\
+\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1005l\x1b[?1006l\x1b[?2004l\
+\x1b[?1l\x1b>\x1b[?6l\x1b[4l\x1b[?7h\x1b[?1049l";
+
 /// 端末.
 pub struct Terminal {
     term: Term<Listener>,
@@ -344,9 +351,41 @@ impl Terminal {
         }
     }
 
+    /// スクロールバックを含む全ての文字を選びます. 末尾の空の行は, 含めません.
+    pub fn select_all(&mut self) {
+        let grid = self.term.grid();
+        let top = grid.topmost_line();
+        let mut bottom = grid.bottommost_line();
+        while bottom > top && grid[bottom].is_clear() {
+            bottom -= 1;
+        }
+        let start = Point::new(top, Column(0));
+        let end = Point::new(bottom, grid.last_column());
+        let mut selection = Selection::new(SelectionType::Lines, start, Side::Left);
+        selection.update(end, Side::Right);
+        self.term.selection = Some(selection);
+    }
+
     /// 選択を解除します.
     pub fn clear_selection(&mut self) {
         self.term.selection = None;
+    }
+
+    /// 範囲を選んでいるかどうか. 文字列は作らないので, 毎回の描画で調べても軽い.
+    pub fn has_selection(&self) -> bool {
+        self.term.selection.as_ref().is_some_and(|s| !s.is_empty())
+    }
+
+    /// 画面の文字を残して, プログラムが変えた状態を元に戻します.
+    /// バイナリを表示して字が化けたときや, マウスの通知が残ったときに使います.
+    pub fn reset(&mut self) {
+        self.advance(RESET);
+    }
+
+    /// 状態を元に戻して, 画面とスクロールバックを消します.
+    pub fn reset_and_clear(&mut self) {
+        self.advance(b"\x1bc");
+        self.clear_selection();
     }
 
     /// 選んでいる文字列. 何も選んでいなければ [`None`].

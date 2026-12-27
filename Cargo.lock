@@ -3155,6 +3155,7 @@ dependencies = [
  "rfd",
  "rs-pty",
  "rs-terminal-native-core",
+ "serde_json",
  "sys-locale",
 ]
 

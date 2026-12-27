@@ -12,20 +12,23 @@ use rs_terminal_native_core::colors::Theme;
 use rs_terminal_native_core::config::{self, Config};
 use rs_terminal_native_core::language::Language;
 use rs_terminal_native_core::layout::{Command, Direction, Layout, DEFAULT_RATIO};
+use rs_terminal_native_core::paste;
+use rs_terminal_native_core::paste_history::PasteHistory;
 use rs_terminal_native_core::session::Session;
 use rs_terminal_native_core::session_log::{self, SessionLog};
 use rs_terminal_native_core::startup::StartupLog;
-use rs_terminal_native_core::terminal::Size;
+use rs_terminal_native_core::terminal::{Scroll, Size};
 
 use crate::about;
 use crate::fonts;
+use crate::history::{self, HistoryWindow, Request};
 use crate::input::Input;
-use crate::keymap::Keymap;
+use crate::keymap::{Action as KeyAction, Keymap};
 use crate::mouse::{Action, Grid, Mouse, AUTO_SCROLL_INTERVAL};
 use crate::notice;
 use crate::panes::{self, Divider};
 use crate::searchbar::{self, SearchBar};
-use crate::tabbar::{self, TabBar, TabItem};
+use crate::tabbar::{self, Shortcuts, TabAction, TabBar, TabItem};
 use crate::view;
 
 /// 画面の大きさが決まるまでの, 端末の大きさ.
@@ -34,6 +37,8 @@ const INITIAL_SIZE: Size = Size { cols: 80, rows: 24 };
 pub const TITLE: &str = "rs-terminal-native";
 /// 境界の色.
 const DIVIDER_COLOR: Color32 = Color32::from_gray(70);
+/// クリップボードの内容が届くのを待つ秒数.
+const CLIPBOARD_WAIT: f64 = 0.5;
 /// 分割したときに, 選んでいる画面を囲む色.
 const ACTIVE_COLOR: Color32 = Color32::from_rgb(36, 114, 200);
 
@@ -133,13 +138,14 @@ impl Pane {
     }
 
     /// 設定を反映する.
-    fn configure(&mut self, scrollback: u32, keymap: &Rc<Keymap>) {
+    fn configure(&mut self, scrollback: u32, keymap: &Rc<Keymap>, right_click_paste: bool) {
         self.session.terminal().set_scrollback(scrollback);
         self.input.keymap = keymap.clone();
+        self.mouse.right_click_paste = right_click_paste;
     }
 
-    /// マウスによる操作を行う.
-    fn act(&mut self, context: &egui::Context, action: Action) {
+    /// マウスによる操作を行う. 選び終わったら, 選んだ文字列を返す.
+    fn act(&mut self, context: &egui::Context, action: Action) -> Option<String> {
         match action {
             Action::Report(data) => {
                 self.session.terminal().clear_selection();
@@ -150,17 +156,19 @@ impl Pane {
             }
             Action::Extend(position) => self.session.terminal().extend_selection(position),
             Action::Scroll(scroll) => self.session.terminal().scroll(scroll),
+            Action::Paste => context.send_viewport_cmd(egui::ViewportCommand::RequestPaste),
             Action::Finish => {
                 // X11 と Wayland では, 中クリックで貼り付けられるようになる
-                if let Some(text) = self.session.terminal().selected_text() {
-                    context.output_mut(|output| {
-                        output
-                            .commands
-                            .push(egui::OutputCommand::TextSelectionSettled(text));
-                    });
-                }
+                let text = self.session.terminal().selected_text()?;
+                context.output_mut(|output| {
+                    output
+                        .commands
+                        .push(egui::OutputCommand::TextSelectionSettled(text.clone()));
+                });
+                return Some(text);
             }
         }
+        None
     }
 }
 
@@ -198,6 +206,14 @@ pub struct App {
     about: bool,
     title: String,
     x11: bool,
+    /// 貼り付けの履歴.
+    history: PasteHistory,
+    /// 出している履歴のウィンドウ.
+    history_window: Option<HistoryWindow>,
+    /// 入力欄へのクリップボードの読み取りを待っているなら, 待つのをやめる時刻.
+    reading: Option<f64>,
+    /// 履歴を保存できなかった理由.
+    history_error: Option<String>,
 }
 
 impl App {
@@ -262,7 +278,14 @@ impl App {
             about: false,
             title: String::new(),
             x11,
+            history: PasteHistory::default(),
+            history_window: None,
+            reading: None,
+            history_error: None,
         };
+        // 履歴は, 設定ファイルと同じディレクトリに置く
+        let file = app.settings.path.as_deref();
+        app.history = PasteHistory::new(file.map(|p| p.with_file_name("paste_history.json")));
         app.tabbar.language = app.settings.language;
         app.configure(config);
         let first = app
@@ -305,6 +328,7 @@ impl App {
             .chain(&self.shell_error)
             .chain(&self.log_error)
             .chain(&self.window_error)
+            .chain(&self.history_error)
             .cloned()
             .collect()
     }
@@ -316,9 +340,21 @@ impl App {
         errors.extend(key_errors);
         self.theme = theme;
         self.keymap = Rc::new(keymap);
+        // メニューに出すキーは, 設定の書き方の `Mod` を, OS の修飾キーの名前にする
+        let modifier = if cfg!(target_os = "macos") {
+            "Cmd"
+        } else {
+            "Ctrl"
+        };
+        let shown = |text: &str| text.replace("Mod", modifier);
+        self.tabbar.shortcuts = Shortcuts {
+            find: shown(&config.keybindings.find),
+            copy: shown(&config.keybindings.copy),
+            paste: shown(&config.keybindings.paste),
+        };
         self.config_errors = errors;
         for pane in self.panes.values_mut() {
-            pane.configure(config.scrollback, &self.keymap);
+            pane.configure(config.scrollback, &self.keymap, config.right_click_paste);
         }
         // 読み込みには時間がかかるので, 名前が変わったときだけにする
         let changed = self.loaded_fonts.as_ref() != Some(&config.font_family);
@@ -382,7 +418,11 @@ impl App {
                     Ok(pane)
                 })?
         };
-        pane.configure(self.config.scrollback, &self.keymap);
+        pane.configure(
+            self.config.scrollback,
+            &self.keymap,
+            self.config.right_click_paste,
+        );
         Ok(pane)
     }
 
@@ -446,6 +486,170 @@ impl App {
         // 新しいシェルを起動できないと, 画面が無くなる
         self.panes
             .contains_key(&self.layout.active_tab().active_pane)
+    }
+
+    /// 履歴を変えた結果を, ウィンドウと知らせに反映する.
+    fn update_history(&mut self, result: Result<(), String>) {
+        self.history_error = result.err().map(|error| {
+            self.settings.language.pick(
+                format!("貼り付けの履歴を保存できません ({error})"),
+                format!("Could not save the paste history ({error})"),
+            )
+        });
+        if let Some(window) = &mut self.history_window {
+            window.entries = self.history.list(self.config.save_paste_history);
+        }
+    }
+
+    /// 貼り付けた文字列を, 記録する設定なら, 履歴に足す.
+    fn record(&mut self, text: &str) {
+        if self.history.recording() {
+            self.remember(text);
+        }
+    }
+
+    /// 文字列を履歴に足す.
+    fn remember(&mut self, text: &str) {
+        let result = self.history.add(text, self.config.save_paste_history);
+        self.update_history(result);
+    }
+
+    /// クリップボードを読む. 子のウィンドウからの要求は処理されないので, 元のウィンドウに頼む.
+    fn read_clipboard(&mut self) {
+        self.reading = Some(self.context.input(|i| i.time) + CLIPBOARD_WAIT);
+        self.context
+            .send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::RequestPaste);
+        self.context.request_repaint();
+    }
+
+    /// 読み取りを頼んだ内容が届いていたら, 端末へは渡さずに, 入力欄に足す.
+    fn take_clipboard(&mut self, ui: &egui::Ui, events: &mut Vec<Event>) {
+        let Some(deadline) = self.reading else {
+            return;
+        };
+        let found = events.iter().position(|e| matches!(e, Event::Paste(_)));
+        let Some(Event::Paste(text)) = found.map(|index| events.remove(index)) else {
+            // 空のクリップボードは, 何も届かない
+            if ui.input(|i| i.time) > deadline {
+                self.reading = None;
+            }
+            return;
+        };
+        ui.input_mut(|i| i.events.retain(|e| !matches!(e, Event::Paste(_))));
+        self.reading = None;
+        if let Some(window) = &mut self.history_window {
+            window.draft.push_str(&text);
+        }
+    }
+
+    /// 履歴のウィンドウを開く. 開いていれば, 手前に出す.
+    pub fn open_history(&mut self) {
+        if self.history_window.is_some() {
+            self.context
+                .send_viewport_cmd_to(history::viewport(), egui::ViewportCommand::Focus);
+            return;
+        }
+        let mut window = HistoryWindow::default();
+        window.entries = self.history.list(self.config.save_paste_history);
+        window.recording = self.history.recording();
+        self.history_window = Some(window);
+    }
+
+    /// 履歴のウィンドウを描いて, 操作を行う.
+    fn show_history(&mut self) {
+        let Some(window) = &mut self.history_window else {
+            return;
+        };
+        let (language, keymap) = (self.settings.language, self.keymap.clone());
+        let defaults = &self.config.paste_history_defaults;
+        let is_paste = |key, modifiers| keymap.action(key, modifiers) == Some(&KeyAction::Paste);
+        // Wayland のタイトルバーは, 日本語を描けないことがある
+        let wayland = cfg!(all(unix, not(target_os = "macos"))) && !self.x11;
+        let requests = self.context.show_viewport_immediate(
+            history::viewport(),
+            history::builder(language, wayland),
+            |ui, _| window.show(ui, language, defaults, is_paste),
+        );
+        for request in requests {
+            self.handle_history(request);
+        }
+    }
+
+    /// 履歴のウィンドウの操作を行う.
+    fn handle_history(&mut self, request: Request) {
+        let save = self.config.save_paste_history;
+        match request {
+            Request::Paste(text) => self.paste_text(&text),
+            Request::Add(text) => self.remember(&text),
+            Request::Remove(texts) => {
+                let result = self.history.remove(&texts, save);
+                self.update_history(result);
+            }
+            Request::Clear => {
+                let result = self.history.clear();
+                self.update_history(result);
+            }
+            Request::Read => self.read_clipboard(),
+            Request::Record(recording) => {
+                let result = self.history.set_recording(recording);
+                self.update_history(result);
+            }
+            Request::Close => self.history_window = None,
+        }
+    }
+
+    /// 選んでいる画面に, 文字列を貼り付ける.
+    fn paste_text(&mut self, text: &str) {
+        let session = self.session();
+        let bracketed = session.terminal().modes().bracketed_paste;
+        session.terminal().clear_selection();
+        session.terminal().scroll(Scroll::Bottom);
+        report(session.write(&paste::encode(text, bracketed)));
+        self.context.request_repaint();
+    }
+
+    /// タブのメニューで選んだ操作を, 選んでいる画面に行う.
+    fn tab_action(&mut self, context: &egui::Context, action: TabAction) {
+        let id = self.layout.active_tab().active_pane;
+        let copy_on_select = self.config.copy_on_select;
+        let Some(pane) = self.panes.get_mut(&id) else {
+            return;
+        };
+        let mut terminal = pane.session.terminal();
+        let copied = match action {
+            TabAction::Copy => terminal.selected_text(),
+            TabAction::SelectAll => {
+                terminal.select_all();
+                terminal
+                    .selected_text()
+                    .filter(|text| copy_on_select && !text.trim().is_empty())
+            }
+            TabAction::ClearSelection => {
+                terminal.clear_selection();
+                None
+            }
+            TabAction::Reset => {
+                terminal.reset();
+                None
+            }
+            TabAction::ResetAndClear => {
+                terminal.reset_and_clear();
+                None
+            }
+            TabAction::Paste => {
+                context.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                None
+            }
+            TabAction::Find => {
+                pane.search.open();
+                None
+            }
+        };
+        drop(terminal);
+        if let Some(text) = &copied {
+            context.copy_text(text.clone());
+        }
+        context.request_repaint();
     }
 
     /// 別のプロセスを起動して, 新しいウィンドウを開く. タブと端末は, ウィンドウごとに独立する.
@@ -558,6 +762,7 @@ impl App {
                 let title = terminal.as_ref().and_then(|terminal| terminal.title());
                 TabItem {
                     id: tab.id,
+                    selected: terminal.as_ref().is_some_and(|t| t.has_selection()),
                     label: tabbar::label(tab.name.as_deref(), title, self.settings.language),
                 }
             })
@@ -591,44 +796,6 @@ impl App {
     }
 }
 
-/// 画面の右クリックのメニュー.
-///
-/// # Arguments
-///
-/// * `reports` - プログラムがマウスを要求しているかどうか.
-fn context_menu(
-    ui: &mut egui::Ui,
-    pane: &mut Pane,
-    language: Language,
-    id: u64,
-    rect: Rect,
-    reports: bool,
-) {
-    let response = ui.interact(rect, Id::unique(("pane", id)), Sense::CLICK);
-    // プログラムがマウスを要求している間の右クリックは, プログラムへ送る
-    if reports && !response.context_menu_opened() {
-        return;
-    }
-    let mut find = false;
-    response.context_menu(|ui| {
-        let selected = pane.session.terminal().selected_text();
-        let copy = egui::Button::new(language.pick("コピー", "Copy"));
-        if ui.add_enabled(selected.is_some(), copy).clicked() {
-            ui.ctx().copy_text(selected.unwrap_or_default());
-        }
-        if ui.button(language.pick("貼り付け", "Paste")).clicked() {
-            ui.ctx()
-                .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
-        }
-        if ui.button(language.pick("検索", "Search")).clicked() {
-            find = true;
-        }
-    });
-    if find {
-        pane.search.open();
-    }
-}
-
 impl eframe::App for App {
     // ウィンドウの大きさ, 位置, 最大化は `eframe` が保存して復元する. 画面の部品の状態は残さない.
     fn persist_egui_memory(&self) -> bool {
@@ -654,7 +821,7 @@ impl eframe::App for App {
         }
         let top = rest.top() + notice::height(&messages);
         let (band, body) = rest.split_top_bottom_at_y(top);
-        let (events, modifiers, time, pointer) = ui.input(|i| {
+        let (mut events, modifiers, time, pointer) = ui.input(|i| {
             (
                 i.events.clone(),
                 i.modifiers,
@@ -662,6 +829,10 @@ impl eframe::App for App {
                 i.pointer.latest_pos(),
             )
         });
+        self.take_clipboard(ui, &mut events);
+        // 貼り付けた文字列と, 履歴を開く操作
+        let mut pasted = Vec::new();
+        let mut history = false;
         for event in &events {
             if matches!(event, Event::Ime(_) | Event::Text(_) | Event::Key { .. }) {
                 log::debug!("input: {event:?}");
@@ -688,6 +859,10 @@ impl eframe::App for App {
         }
         if self.tabbar.take_log_toggle() {
             self.toggle_log();
+        }
+        if let Some((id, action)) = self.tabbar.take_tab_action() {
+            self.apply(Command::SelectTab(id));
+            self.tab_action(ui.ctx(), action);
         }
         if self.tabbar.take_window_request() {
             self.open_window();
@@ -742,7 +917,10 @@ impl eframe::App for App {
                     size,
                 };
                 for action in pane.mouse.translate(&routed, time, grid, modifiers, modes) {
-                    pane.act(ui.ctx(), action);
+                    let selected = pane.act(ui.ctx(), action);
+                    if let Some(text) = selected.filter(|_| self.config.copy_on_select) {
+                        ui.ctx().copy_text(text);
+                    }
                 }
                 if actions.wheel != 0 {
                     let data = pane.mouse.wheel(actions.wheel, grid, modifiers, modes);
@@ -765,6 +943,11 @@ impl eframe::App for App {
                 if actions.find {
                     pane.search.open();
                 }
+                history |= actions.history;
+                pasted.extend(routed.iter().filter_map(|event| match event {
+                    Event::Paste(text) | Event::MiddleClickPaste { text, .. } => Some(text.clone()),
+                    _ => None,
+                }));
                 if !actions.data.is_empty() {
                     log::debug!("send: {:?}", actions.data);
                     pane.session.terminal().clear_selection();
@@ -780,8 +963,6 @@ impl eframe::App for App {
                     font_size,
                 };
                 view::draw(ui, rect, &screen, &pane.input.preedit, focus);
-                let reports = modes.mouse.is_some() && !modifiers.shift;
-                context_menu(ui, pane, self.settings.language, id, rect, reports);
                 let mut terminal = pane.session.terminal();
                 pane.search.show(ui, id, rect, &mut terminal);
                 drop(terminal);
@@ -809,6 +990,13 @@ impl eframe::App for App {
         for command in commands {
             self.apply(command);
         }
+        for text in pasted {
+            self.record(&text);
+        }
+        if history || self.tabbar.take_history_request() {
+            self.open_history();
+        }
+        self.show_history();
         self.about |= self.tabbar.take_about_request();
         if self.about && about::show(ui.ctx(), self.settings.language) {
             self.about = false;

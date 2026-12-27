@@ -192,3 +192,31 @@ fn reports_the_wheel_at_the_pointer() {
     let normal = Modes::default();
     assert_eq!(mouse.wheel(1, wide, Modifiers::NONE, normal), "");
 }
+
+#[test]
+fn pastes_with_the_right_button_without_reporting_it() {
+    let mut mouse = Mouse::default();
+    mouse.right_click_paste = true;
+    let click = [
+        Event::PointerButton {
+            pos: pos2(0.0, 0.0),
+            button: PointerButton::Secondary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        },
+        Event::PointerButton {
+            pos: pos2(0.0, 0.0),
+            button: PointerButton::Secondary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        },
+    ];
+    assert_eq!(select(&mut mouse, &click, 1.0), [Action::Paste]);
+    // プログラムがマウスを要求していても, 貼り付ける
+    let wanted = Modes {
+        mouse: Some(Tracking::Click),
+        ..Modes::default()
+    };
+    let actions = mouse.translate(&click, 2.0, grid(), Modifiers::NONE, wanted);
+    assert_eq!(actions, [Action::Paste]);
+}

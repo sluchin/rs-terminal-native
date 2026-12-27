@@ -46,6 +46,8 @@ pub struct Keybindings {
     pub copy: String,
     /// クリップボードの文字列を貼り付ける.
     pub paste: String,
+    /// 貼り付けの履歴を開く.
+    pub paste_history: String,
 }
 
 impl Default for Keybindings {
@@ -62,6 +64,7 @@ impl Default for Keybindings {
             find: "Mod+Shift+F".to_string(),
             copy: "Mod+Shift+C".to_string(),
             paste: "Mod+Shift+V".to_string(),
+            paste_history: "Mod+Shift+H".to_string(),
         }
     }
 }
@@ -92,6 +95,14 @@ pub struct Config {
     pub log_plain: bool,
     /// ログの行の頭に, 時刻を付ける.
     pub log_timestamp: bool,
+    /// マウスで選んでボタンを放したときに, コピーする.
+    pub copy_on_select: bool,
+    /// 右クリックで貼り付ける. プログラムがマウスを要求していても, 右ボタンは渡さない.
+    pub right_click_paste: bool,
+    /// 貼り付けの履歴を, ファイルに保存する.
+    pub save_paste_history: bool,
+    /// 貼り付けの履歴に, いつも出す定型の文字列.
+    pub paste_history_defaults: Vec<String>,
     /// キーの割り当て.
     pub keybindings: Keybindings,
 }
@@ -110,6 +121,10 @@ impl Default for Config {
             log_append: true,
             log_plain: true,
             log_timestamp: false,
+            copy_on_select: true,
+            right_click_paste: true,
+            save_paste_history: true,
+            paste_history_defaults: Vec::new(),
             keybindings: Keybindings::default(),
         }
     }
