@@ -50,7 +50,7 @@ fn runs_a_program_and_sends_input() {
     let (mut session, changed) = spawn("read line; stty size; echo got-$line");
     session.resize(Size { cols: 30, rows: 4 }).unwrap();
     session.resize(Size { cols: 30, rows: 4 }).unwrap();
-    session.write("abc\r").unwrap();
+    session.write("abc\r");
     wait(&changed, || {
         session.exited() && text(&session).contains("got-abc")
     });
@@ -96,7 +96,7 @@ fn records_the_output_until_stopped() {
     let file = open_log_file(&path, false, Language::Japanese).unwrap();
     session.start_log(SessionLog::new(Box::new(file), true, None));
     assert!(session.logging());
-    session.write("\r").unwrap();
+    session.write("\r");
     wait(&changed, || {
         std::fs::read_to_string(&path)
             .unwrap()
@@ -111,9 +111,11 @@ fn records_the_output_until_stopped() {
 fn stops_recording_when_the_log_cannot_be_written() {
     let (session, changed) = spawn("read a; echo shown; read b");
     session.start_log(SessionLog::new(Box::new(Broken), false, None));
-    session.write("\r").unwrap();
+    session.write("\r");
     wait(&changed, || text(&session).contains("shown"));
     assert!(!session.logging());
+    assert_eq!(session.take_log_failure().as_deref(), Some("full"));
+    assert!(session.take_log_failure().is_none());
 }
 
 #[test]
@@ -123,4 +125,42 @@ fn starts_a_login_shell_with_utf8_on_macos() {
     assert_eq!(shell.env, [("LC_CTYPE".to_string(), "UTF-8".to_string())]);
     // ロケールがあれば, 変えない
     assert!(macos_shell(login_shell(), true).env.is_empty());
+}
+
+#[test]
+fn shows_an_unfinished_synchronized_update() {
+    let (session, changed) =
+        spawn("stty raw -echo; printf '\\033[?2026hheld\\033[6n'; head -c 1; read a");
+    wait(&changed, || session.terminal().sync_remaining().is_some());
+    wait(&changed, || session.flush_sync().is_none());
+    assert!(text(&session).contains("held"));
+}
+
+/// 画面を止めずに書けることを, 時間で確かめる.
+fn writes_at_once(session: &Session, data: &str) {
+    let start = Instant::now();
+    session.write(data);
+    assert!(start.elapsed() < Duration::from_secs(2));
+}
+
+#[test]
+fn does_not_wait_for_a_program_that_reads_nothing() {
+    let (mut session, changed) = spawn("stty raw -echo; echo ready; sleep 30");
+    wait(&changed, || text(&session).contains("ready"));
+    writes_at_once(&session, &"a".repeat(1_000_000));
+    writes_at_once(&session, "b");
+    session.resize(Size { cols: 30, rows: 4 }).unwrap();
+    let start = Instant::now();
+    drop(session);
+    assert!(start.elapsed() < Duration::from_secs(2));
+}
+
+#[test]
+fn delivers_a_large_input_in_order() {
+    let (session, changed) =
+        spawn("stty raw -echo; echo ready; head -c 1000003 | tail -c 3; read a");
+    wait(&changed, || text(&session).contains("ready"));
+    writes_at_once(&session, &"a".repeat(1_000_000));
+    writes_at_once(&session, "xyz");
+    wait(&changed, || text(&session).contains("xyz"));
 }

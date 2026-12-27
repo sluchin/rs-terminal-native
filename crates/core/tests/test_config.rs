@@ -68,7 +68,9 @@ fn chooses_the_shell_and_the_directory() {
     assert_eq!(config.shell(&default, &[]).unwrap().args, ["-l"]);
     config.shell = Some("zsh".to_string());
     let shell = config.shell(&default, &[]).unwrap();
-    assert_eq!((shell.program.as_str(), shell.args.len()), ("zsh", 0));
+    // 既定の引数は, `shellArgs` が無ければ残る
+    assert_eq!(shell.program, "zsh");
+    assert_eq!(shell.args, ["-l"]);
     config.shell_args = vec!["-i".to_string()];
     assert_eq!(config.shell(&default, &[]).unwrap().args, ["-i"]);
 

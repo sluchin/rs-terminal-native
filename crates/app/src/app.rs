@@ -21,7 +21,7 @@ use rs_terminal_native_core::terminal::{Scroll, Size};
 
 use crate::about;
 use crate::fonts;
-use crate::history::{self, HistoryWindow, Request};
+use crate::history::{self, HistoryWindow, Request, Target};
 use crate::input::Input;
 use crate::keymap::{Action as KeyAction, Keymap};
 use crate::mouse::{Action, Grid, Mouse, AUTO_SCROLL_INTERVAL};
@@ -30,6 +30,7 @@ use crate::panes::{self, Divider};
 use crate::searchbar::{self, SearchBar};
 use crate::tabbar::{self, Shortcuts, TabAction, TabBar, TabItem};
 use crate::view;
+use crate::window_frame;
 
 /// 画面の大きさが決まるまでの, 端末の大きさ.
 const INITIAL_SIZE: Size = Size { cols: 80, rows: 24 };
@@ -39,6 +40,19 @@ pub const TITLE: &str = "rs-terminal-native";
 const DIVIDER_COLOR: Color32 = Color32::from_gray(70);
 /// クリップボードの内容が届くのを待つ秒数.
 const CLIPBOARD_WAIT: f64 = 0.5;
+/// 内容が届かないと決めるまでに, 元のウィンドウを描く回数. 読み取りの要求は,
+/// ウィンドウを描いた後に処理されるので, 最小化している間は数えない.
+const CLIPBOARD_FRAMES: u8 = 3;
+
+/// 頼んだクリップボードの読み取り.
+#[derive(Debug, Clone, Copy)]
+struct Reading {
+    target: Target,
+    /// 待つのをやめる時刻.
+    deadline: f64,
+    /// 頼んでから, 元のウィンドウを描いた回数.
+    frames: u8,
+}
 /// 分割したときに, 選んでいる画面を囲む色.
 const ACTIVE_COLOR: Color32 = Color32::from_rgb(36, 114, 200);
 
@@ -149,7 +163,7 @@ impl Pane {
         match action {
             Action::Report(data) => {
                 self.session.terminal().clear_selection();
-                report(self.session.write(&data));
+                self.session.write(&data);
             }
             Action::Start(position, unit) => {
                 self.session.terminal().start_selection(position, unit);
@@ -206,12 +220,12 @@ pub struct App {
     about: bool,
     title: String,
     x11: bool,
-    /// 貼り付けの履歴.
+    /// クリップボードの履歴.
     history: PasteHistory,
     /// 出している履歴のウィンドウ.
     history_window: Option<HistoryWindow>,
-    /// 入力欄へのクリップボードの読み取りを待っているなら, 待つのをやめる時刻.
-    reading: Option<f64>,
+    /// 待っているクリップボードの読み取り.
+    reading: Option<Reading>,
     /// 履歴を保存できなかった理由.
     history_error: Option<String>,
 }
@@ -240,6 +254,11 @@ impl App {
             language: Language::default(),
         };
         Self::with_settings(context, settings, x11)
+    }
+
+    /// OS の枠を使わないウィンドウにします (Wayland). ウィンドウのボタンは, タブの列に置きます.
+    pub fn use_own_frame(&mut self) {
+        self.tabbar.own_frame = true;
     }
 
     /// 設定ファイルを読み込んで, アプリケーションを作ります.
@@ -351,8 +370,14 @@ impl App {
             find: shown(&config.keybindings.find),
             copy: shown(&config.keybindings.copy),
             paste: shown(&config.keybindings.paste),
+            select_all: shown(&config.keybindings.select_all),
         };
         self.config_errors = errors;
+        // 保存しない設定なら, パスワードなどが残らないように, すぐに消す
+        if !config.save_paste_history {
+            let result = self.history.discard_files();
+            self.update_history(result);
+        }
         for pane in self.panes.values_mut() {
             pane.configure(config.scrollback, &self.keymap, config.right_click_paste);
         }
@@ -492,8 +517,8 @@ impl App {
     fn update_history(&mut self, result: Result<(), String>) {
         self.history_error = result.err().map(|error| {
             self.settings.language.pick(
-                format!("貼り付けの履歴を保存できません ({error})"),
-                format!("Could not save the paste history ({error})"),
+                format!("クリップボードの履歴を保存できません ({error})"),
+                format!("Could not save the clipboard history ({error})"),
             )
         });
         if let Some(window) = &mut self.history_window {
@@ -501,11 +526,25 @@ impl App {
         }
     }
 
-    /// 貼り付けた文字列を, 記録する設定なら, 履歴に足す.
+    /// クリップボードに入れた文字列や, 貼り付けた文字列を, 記録する設定なら, 履歴に足す.
     fn record(&mut self, text: &str) {
         if self.history.recording() {
+            self.include(text);
             self.remember(text);
         }
+    }
+
+    /// 利用者がコピーや追加をした文字列は, また取り込めるようにする.
+    fn include(&mut self, text: &str) {
+        let result = self.history.include(text, self.config.save_paste_history);
+        if result.is_err() {
+            self.update_history(result);
+        }
+    }
+
+    /// 文字列を, 自動では取り込まないようにする.
+    fn exclude(&mut self, texts: &[String]) -> Result<(), String> {
+        self.history.exclude(texts, self.config.save_paste_history)
     }
 
     /// 文字列を履歴に足す.
@@ -515,30 +554,75 @@ impl App {
     }
 
     /// クリップボードを読む. 子のウィンドウからの要求は処理されないので, 元のウィンドウに頼む.
-    fn read_clipboard(&mut self) {
-        self.reading = Some(self.context.input(|i| i.time) + CLIPBOARD_WAIT);
-        self.context
-            .send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::RequestPaste);
+    fn read_clipboard(&mut self, target: Target) {
+        let deadline = self.context.input(|i| i.time) + CLIPBOARD_WAIT;
+        // 読み取り中は, 重ねて頼まない. 重ねると, 2 つ目の内容が端末に貼り付く
+        match &mut self.reading {
+            // 履歴への取り込みは, ほかの使い道を上書きしない
+            Some(_) if target == Target::History => {}
+            Some(reading) => {
+                reading.target = target;
+                reading.deadline = deadline;
+            }
+            None => {
+                self.reading = Some(Reading {
+                    target,
+                    deadline,
+                    frames: 0,
+                });
+                self.context.send_viewport_cmd_to(
+                    egui::ViewportId::ROOT,
+                    egui::ViewportCommand::RequestPaste,
+                );
+            }
+        }
         self.context.request_repaint();
     }
 
-    /// 読み取りを頼んだ内容が届いていたら, 端末へは渡さずに, 入力欄に足す.
+    /// ほかのアプリがクリップボードに入れた文字列を, 記録する設定なら読む.
+    fn import_clipboard(&mut self) {
+        if self.history.recording() {
+            self.read_clipboard(Target::History);
+        }
+    }
+
+    /// 読み取りを頼んだ内容が届いていたら, 端末や入力欄へは渡さずに使う.
     fn take_clipboard(&mut self, ui: &egui::Ui, events: &mut Vec<Event>) {
-        let Some(deadline) = self.reading else {
+        let Some(mut reading) = self.reading else {
             return;
         };
+        if ui.input(|i| i.viewport().visible()) != Some(false) {
+            reading.frames = reading.frames.saturating_add(1);
+        }
         let found = events.iter().position(|e| matches!(e, Event::Paste(_)));
         let Some(Event::Paste(text)) = found.map(|index| events.remove(index)) else {
             // 空のクリップボードは, 何も届かない
-            if ui.input(|i| i.time) > deadline {
-                self.reading = None;
-            }
+            let expired =
+                reading.frames >= CLIPBOARD_FRAMES && ui.input(|i| i.time) > reading.deadline;
+            self.reading = (!expired).then_some(reading);
             return;
         };
-        ui.input_mut(|i| i.events.retain(|e| !matches!(e, Event::Paste(_))));
+        // 同じ描画で利用者の貼り付けも届くことがあるので, 取り除くのは 1 つだけ
+        ui.input_mut(|i| {
+            if let Some(index) = i.events.iter().position(|e| matches!(e, Event::Paste(_))) {
+                i.events.remove(index);
+            }
+        });
         self.reading = None;
-        if let Some(window) = &mut self.history_window {
-            window.draft.push_str(&text);
+        let save = self.config.save_paste_history;
+        match (reading.target, &mut self.history_window) {
+            (Target::Draft, Some(window)) => window.draft.push_str(&text),
+            // 前に見た内容のままなら, 順番を変えない
+            (Target::History, _)
+                if self.history.see(&text, save) && !self.history.excluded(&text, save) =>
+            {
+                self.record(&text);
+            }
+            (Target::Skip, _) => {
+                let result = self.exclude(&[text]);
+                self.update_history(result);
+            }
+            _ => {}
         }
     }
 
@@ -552,7 +636,10 @@ impl App {
         let mut window = HistoryWindow::default();
         window.entries = self.history.list(self.config.save_paste_history);
         window.recording = self.history.recording();
+        window.own_frame = self.tabbar.own_frame;
         self.history_window = Some(window);
+        // いまのクリップボードの中身も, 履歴に入れる
+        self.import_clipboard();
     }
 
     /// 履歴のウィンドウを描いて, 操作を行う.
@@ -563,11 +650,9 @@ impl App {
         let (language, keymap) = (self.settings.language, self.keymap.clone());
         let defaults = &self.config.paste_history_defaults;
         let is_paste = |key, modifiers| keymap.action(key, modifiers) == Some(&KeyAction::Paste);
-        // Wayland のタイトルバーは, 日本語を描けないことがある
-        let wayland = cfg!(all(unix, not(target_os = "macos"))) && !self.x11;
         let requests = self.context.show_viewport_immediate(
             history::viewport(),
-            history::builder(language, wayland),
+            history::builder(language, window.own_frame),
             |ui, _| window.show(ui, language, defaults, is_paste),
         );
         for request in requests {
@@ -580,17 +665,27 @@ impl App {
         let save = self.config.save_paste_history;
         match request {
             Request::Paste(text) => self.paste_text(&text),
-            Request::Add(text) => self.remember(&text),
+            Request::Add(text) => {
+                self.include(&text);
+                self.remember(&text);
+            }
             Request::Remove(texts) => {
-                let result = self.history.remove(&texts, save);
+                let result = self
+                    .exclude(&texts)
+                    .and_then(|()| self.history.remove(&texts, save));
                 self.update_history(result);
             }
             Request::Clear => {
-                let result = self.history.clear();
+                let entries = self.history.list(save);
+                let result = self.exclude(&entries).and_then(|()| self.history.clear());
                 self.update_history(result);
             }
-            Request::Read => self.read_clipboard(),
+            Request::Read(target) => self.read_clipboard(target),
             Request::Record(recording) => {
+                // 止めている間にコピーしたもの (パスワードなど) は, 再開しても取り込まない
+                if recording {
+                    self.read_clipboard(Target::Skip);
+                }
                 let result = self.history.set_recording(recording);
                 self.update_history(result);
             }
@@ -604,17 +699,15 @@ impl App {
         let bracketed = session.terminal().modes().bracketed_paste;
         session.terminal().clear_selection();
         session.terminal().scroll(Scroll::Bottom);
-        report(session.write(&paste::encode(text, bracketed)));
+        session.write(&paste::encode(text, bracketed));
         self.context.request_repaint();
     }
 
-    /// タブのメニューで選んだ操作を, 選んでいる画面に行う.
-    fn tab_action(&mut self, context: &egui::Context, action: TabAction) {
+    /// タブのメニューで選んだ操作を, 選んでいる画面に行う. コピーした文字列があれば返す.
+    fn tab_action(&mut self, context: &egui::Context, action: TabAction) -> Option<String> {
         let id = self.layout.active_tab().active_pane;
         let copy_on_select = self.config.copy_on_select;
-        let Some(pane) = self.panes.get_mut(&id) else {
-            return;
-        };
+        let pane = self.panes.get_mut(&id)?;
         let mut terminal = pane.session.terminal();
         let copied = match action {
             TabAction::Copy => terminal.selected_text(),
@@ -650,6 +743,7 @@ impl App {
             context.copy_text(text.clone());
         }
         context.request_repaint();
+        copied
     }
 
     /// 別のプロセスを起動して, 新しいウィンドウを開く. タブと端末は, ウィンドウごとに独立する.
@@ -701,6 +795,21 @@ impl App {
             context.request_repaint();
         });
         self.choosing = Some((self.layout.active_tab().active_pane, receiver));
+    }
+
+    /// 画面ごとに, 期限を過ぎた同期更新を反映して, 記録の失敗を知らせる.
+    fn poll_panes(&mut self) {
+        for pane in self.panes.values() {
+            if let Some(remaining) = pane.session.flush_sync() {
+                self.context.request_repaint_after(remaining);
+            }
+            if let Some(error) = pane.session.take_log_failure() {
+                self.log_error = Some(self.settings.language.pick(
+                    format!("ログを書けないので, 記録をやめました ({error})"),
+                    format!("Stopped logging because the log could not be written ({error})"),
+                ));
+            }
+        }
     }
 
     /// ログの保存先が選ばれていたら, 記録を始める.
@@ -763,6 +872,7 @@ impl App {
                 TabItem {
                     id: tab.id,
                     selected: terminal.as_ref().is_some_and(|t| t.has_selection()),
+                    pinned: tab.pinned,
                     label: tabbar::label(tab.name.as_deref(), title, self.settings.language),
                 }
             })
@@ -813,6 +923,7 @@ impl eframe::App for App {
             self.reload();
         }
         self.start_chosen_log();
+        self.poll_panes();
         let area = ui.max_rect();
         let (bar, rest) = area.split_top_bottom_at_y(area.top() + tabbar::HEIGHT);
         let mut messages = self.messages();
@@ -830,9 +941,20 @@ impl eframe::App for App {
             )
         });
         self.take_clipboard(ui, &mut events);
-        // 貼り付けた文字列と, 履歴を開く操作
-        let mut pasted = Vec::new();
+        // 大きさを変えるための端の押下は, 端末に渡さない (放した知らせが届かない)
+        let window_buttons = window_frame::buttons_rect(bar);
+        if self.tabbar.own_frame {
+            events.retain(|event| !window_frame::resizes(ui, event, Some(window_buttons)));
+        }
+        // ウィンドウに戻ったら, ほかのアプリでコピーした文字列を取り込む
+        if events.contains(&Event::WindowFocused(true)) {
+            self.import_clipboard();
+        }
+        // クリップボードに入れた文字列と貼り付けた文字列 (と, クリップボードの内容かどうか),
+        // 履歴を開く操作
+        let mut clipped = Vec::new();
         let mut history = false;
+        let mut select_all = false;
         for event in &events {
             if matches!(event, Event::Ime(_) | Event::Text(_) | Event::Key { .. }) {
                 log::debug!("input: {event:?}");
@@ -862,7 +984,7 @@ impl eframe::App for App {
         }
         if let Some((id, action)) = self.tabbar.take_tab_action() {
             self.apply(Command::SelectTab(id));
-            self.tab_action(ui.ctx(), action);
+            clipped.extend(self.tab_action(ui.ctx(), action).map(|text| (text, true)));
         }
         if self.tabbar.take_window_request() {
             self.open_window();
@@ -903,6 +1025,10 @@ impl eframe::App for App {
             }
 
             if let Some(pane) = self.panes.get_mut(&id) {
+                // 変換中にほかの画面へ移ると, 終わりの知らせはそちらに届く
+                if !is_active {
+                    pane.input.preedit.clear();
+                }
                 let size = view::grid_size(rect.size(), cell);
                 report(pane.session.resize(size));
                 let modes = pane.session.terminal().modes();
@@ -919,12 +1045,13 @@ impl eframe::App for App {
                 for action in pane.mouse.translate(&routed, time, grid, modifiers, modes) {
                     let selected = pane.act(ui.ctx(), action);
                     if let Some(text) = selected.filter(|_| self.config.copy_on_select) {
-                        ui.ctx().copy_text(text);
+                        ui.ctx().copy_text(text.clone());
+                        clipped.push((text, true));
                     }
                 }
                 if actions.wheel != 0 {
                     let data = pane.mouse.wheel(actions.wheel, grid, modifiers, modes);
-                    report(pane.session.write(&data));
+                    pane.session.write(&data);
                 }
                 if pane.mouse.dragging() {
                     // マウスを動かさなくても, 画面の外へのドラッグで移動を続ける
@@ -933,7 +1060,8 @@ impl eframe::App for App {
                 }
                 if actions.copy {
                     if let Some(text) = pane.session.terminal().selected_text() {
-                        ui.ctx().copy_text(text);
+                        ui.ctx().copy_text(text.clone());
+                        clipped.push((text, true));
                     }
                 }
                 if actions.paste {
@@ -944,14 +1072,20 @@ impl eframe::App for App {
                     pane.search.open();
                 }
                 history |= actions.history;
-                pasted.extend(routed.iter().filter_map(|event| match event {
-                    Event::Paste(text) | Event::MiddleClickPaste { text, .. } => Some(text.clone()),
+                select_all |= actions.select_all;
+                // マウスを要求するプログラムの上の中クリックは, 貼り付けないので, 記録しない
+                let reports = modes.mouse.is_some() && !modifiers.shift;
+                clipped.extend(routed.iter().filter_map(|event| match event {
+                    Event::MiddleClickPaste { .. } if reports => None,
+                    Event::Paste(text) => Some((text.clone(), true)),
+                    // 中クリックで貼るのは, クリップボードではなく, 選んだ文字列
+                    Event::MiddleClickPaste { text, .. } => Some((text.clone(), false)),
                     _ => None,
                 }));
                 if !actions.data.is_empty() {
                     log::debug!("send: {:?}", actions.data);
                     pane.session.terminal().clear_selection();
-                    report(pane.session.write(&actions.data));
+                    pane.session.write(&actions.data);
                 }
 
                 let screen = pane.session.terminal().screen(self.theme);
@@ -990,7 +1124,15 @@ impl eframe::App for App {
         for command in commands {
             self.apply(command);
         }
-        for text in pasted {
+        if select_all {
+            let copied = self.tab_action(ui.ctx(), TabAction::SelectAll);
+            clipped.extend(copied.map(|text| (text, true)));
+        }
+        for (text, clipboard) in clipped {
+            // このあと戻ったときに, 変わったと扱わないように, 覚える
+            if clipboard && self.history.recording() {
+                self.history.see(&text, self.config.save_paste_history);
+            }
             self.record(&text);
         }
         if history || self.tabbar.take_history_request() {
@@ -1001,6 +1143,10 @@ impl eframe::App for App {
         if self.about && about::show(ui.ctx(), self.settings.language) {
             self.about = false;
             self.context.request_repaint();
+        }
+        // 端のカーソルの形を, 画面の指定より優先するので, 最後に呼ぶ
+        if self.tabbar.own_frame {
+            window_frame::edges(ui, Some(window_buttons));
         }
     }
 }

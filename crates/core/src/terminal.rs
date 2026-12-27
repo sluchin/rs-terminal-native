@@ -1,6 +1,7 @@
 //! 端末の状態. 制御文字の解釈は `alacritty_terminal` が行う.
 
 use std::sync::mpsc::{channel, Receiver, Sender};
+use std::time::{Duration, Instant};
 
 use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::{Dimensions, Scroll as GridScroll};
@@ -259,7 +260,36 @@ impl Terminal {
     ///
     /// プログラムへ返す応答 (カーソルの位置の問い合わせへの返事など). 無ければ空.
     pub fn advance(&mut self, bytes: &[u8]) -> String {
+        // 同期更新の期限が過ぎていれば, ためた出力を先に反映する
+        if self.sync_remaining() == Some(Duration::ZERO) {
+            self.parser.stop_sync(&mut self.term);
+        }
         self.parser.advance(&mut self.term, bytes);
+        self.drain_events()
+    }
+
+    /// 同期更新 (`ESC [?2026h`) で出力をためていれば, 反映するまでの残りの時間.
+    pub fn sync_remaining(&self) -> Option<Duration> {
+        let deadline = self.parser.sync_timeout().sync_timeout()?;
+        Some(deadline.saturating_duration_since(Instant::now()))
+    }
+
+    /// 期限を過ぎた同期更新を終えて, ためた出力を反映します.
+    /// 終わりの指示が届かないと, 画面が変わらないままになるので, 描く前に呼びます.
+    ///
+    /// # Returns
+    ///
+    /// プログラムへ返す応答. 無ければ空.
+    pub fn flush_sync(&mut self) -> String {
+        if self.sync_remaining() != Some(Duration::ZERO) {
+            return String::new();
+        }
+        self.parser.stop_sync(&mut self.term);
+        self.drain_events()
+    }
+
+    /// 端末から届いた出来事を取り出して, プログラムへ返す応答をまとめる.
+    fn drain_events(&mut self) -> String {
         let mut replies = String::new();
         for event in self.events.try_iter() {
             match event {
@@ -343,11 +373,13 @@ impl Terminal {
         self.term.selection = Some(Selection::new(kind, point, side));
     }
 
-    /// 選ぶ範囲を, 指定した位置まで広げます. 選び始めていなければ, 何もしません.
+    /// 選ぶ範囲を, 指定した位置まで広げます. 選び始めていなければ, その位置から選び始めます
+    /// (マウスを要求するプログラムの上で, Shift を押してドラッグするとき).
     pub fn extend_selection(&mut self, position: Position) {
         let (point, side) = self.point(position);
-        if let Some(selection) = self.term.selection.as_mut() {
-            selection.update(point, side);
+        match self.term.selection.as_mut() {
+            Some(selection) => selection.update(point, side),
+            None => self.start_selection(position, Unit::Char),
         }
     }
 
@@ -379,11 +411,13 @@ impl Terminal {
     /// 画面の文字を残して, プログラムが変えた状態を元に戻します.
     /// バイナリを表示して字が化けたときや, マウスの通知が残ったときに使います.
     pub fn reset(&mut self) {
+        self.parser.stop_sync(&mut self.term);
         self.advance(RESET);
     }
 
     /// 状態を元に戻して, 画面とスクロールバックを消します.
     pub fn reset_and_clear(&mut self) {
+        self.parser.stop_sync(&mut self.term);
         self.advance(b"\x1bc");
         self.clear_selection();
     }

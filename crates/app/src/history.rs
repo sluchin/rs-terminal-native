@@ -1,9 +1,12 @@
-//! 貼り付けの履歴のウィンドウ. 閉じるまで出したままにする.
+//! クリップボードの履歴のウィンドウ. 閉じるまで出したままにする.
 
 use std::collections::BTreeSet;
 
+use crate::{tabbar, window_frame};
+
 use eframe::egui::{
-    self, Button, Event, Key, Modifiers, ScrollArea, TextEdit, Ui, ViewportBuilder, ViewportId,
+    self, pos2, vec2, Align2, Button, Event, FontId, Key, Modifiers, Rect, ScrollArea, Sense,
+    TextEdit, Ui, ViewportBuilder, ViewportId,
 };
 use rs_terminal_native_core::language::Language;
 
@@ -20,18 +23,25 @@ pub fn viewport() -> ViewportId {
 /// # Arguments
 ///
 /// * `language` - 画面の言語.
-/// * `ascii_title` - タイトルを英語にするかどうか. Wayland のタイトルバーは, 日本語が豆腐になる
-///   ことがある (タイトル用のフォントに無い字を, ほかのフォントで補わないため).
-pub fn builder(language: Language, ascii_title: bool) -> ViewportBuilder {
-    let title = if ascii_title {
-        "Paste history"
-    } else {
-        language.pick("貼り付けの履歴", "Paste history")
-    };
+/// * `own_frame` - OS の枠を使わないか (Wayland).
+pub fn builder(language: Language, own_frame: bool) -> ViewportBuilder {
+    let title = language.pick("クリップボードの履歴", "Clipboard history");
     ViewportBuilder::default()
         .with_title(title)
+        .with_decorations(!own_frame)
         .with_inner_size([420.0, 480.0])
         .with_always_on_top()
+}
+
+/// クリップボードから読んだ文字列の使い道.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    /// 履歴に足す.
+    History,
+    /// 入力欄の末尾に足す.
+    Draft,
+    /// 自動では, 履歴に入れないようにする.
+    Skip,
 }
 
 /// ウィンドウの操作.
@@ -45,9 +55,9 @@ pub enum Request {
     Remove(Vec<String>),
     /// 履歴を全て消す.
     Clear,
-    /// クリップボードを, 入力欄へ読む.
-    Read,
-    /// 貼り付けを記録するかどうかを変える.
+    /// クリップボードを読む.
+    Read(Target),
+    /// クリップボードを記録するかどうかを変える.
     Record(bool),
     /// ウィンドウを閉じる.
     Close,
@@ -56,12 +66,16 @@ pub enum Request {
 /// ウィンドウの状態.
 #[derive(Debug, Default)]
 pub struct HistoryWindow {
+    /// OS の枠を使わず, 見出しと閉じるボタンを自分で描くか.
+    pub own_frame: bool,
     /// 新しい順の履歴.
     pub entries: Vec<String>,
     /// 入力欄の文字列.
     pub draft: String,
-    /// 貼り付けを記録するかどうか.
+    /// クリップボードを記録するかどうか.
     pub recording: bool,
+    /// 表示している履歴. ボタンを押している間は, `entries` が変わっても, そのままにする.
+    shown: Vec<String>,
     checked: BTreeSet<String>,
     /// キーで選んでいる位置 (履歴, 定型文の順に数える).
     cursor: usize,
@@ -74,9 +88,24 @@ fn preview(text: &str) -> String {
 }
 
 impl HistoryWindow {
+    /// 表示を `entries` に合わせる. 途中で行がずれると, 押したものと違う項目を貼り付ける.
+    fn sync(&mut self, ui: &Ui) {
+        if ui.input(|i| i.pointer.any_down()) || self.shown == self.entries {
+            return;
+        }
+        // キーで選んでいた項目は, 位置が変わっても, 選んだままにする
+        if self.cursor > 0 {
+            let selected = self.shown.get(self.cursor);
+            if let Some(index) = selected.and_then(|s| self.entries.iter().position(|e| e == s)) {
+                self.cursor = index;
+            }
+        }
+        self.shown.clone_from(&self.entries);
+    }
+
     /// チェックを付けた項目.
     fn selected(&self) -> Vec<String> {
-        self.entries
+        self.shown
             .iter()
             .filter(|entry| self.checked.contains(*entry))
             .cloned()
@@ -92,20 +121,20 @@ impl HistoryWindow {
         if typing {
             return;
         }
-        let count = self.entries.len() + defaults.len();
+        let count = self.shown.len() + defaults.len();
         let down = pressed(Modifiers::NONE, Key::ArrowDown) || pressed(Modifiers::CTRL, Key::N);
         let up = pressed(Modifiers::NONE, Key::ArrowUp) || pressed(Modifiers::CTRL, Key::P);
         self.cursor = (self.cursor + usize::from(down))
             .saturating_sub(usize::from(up))
             .min(count.saturating_sub(1));
         if pressed(Modifiers::NONE, Key::Enter) {
-            let item = self.entries.iter().chain(defaults).nth(self.cursor);
+            let item = self.shown.iter().chain(defaults).nth(self.cursor);
             requests.extend(item.cloned().map(Request::Paste));
         }
         if pressed(Modifiers::NONE, Key::Delete) {
             let mut targets = self.selected();
             if targets.is_empty() {
-                targets.extend(self.entries.get(self.cursor).cloned());
+                targets.extend(self.shown.get(self.cursor).cloned());
             }
             if !targets.is_empty() {
                 requests.push(Request::Remove(targets));
@@ -131,37 +160,49 @@ impl HistoryWindow {
         let mut requests = Vec::new();
         let draft_id = egui::Id::unique("paste-history-draft");
         let typing = ui.memory(|memory| memory.has_focus(draft_id));
+        self.sync(ui);
         self.keys(ui, defaults, typing, &mut requests);
+        if ui.input(|i| i.events.contains(&Event::WindowFocused(true))) {
+            requests.push(Request::Read(Target::History));
+        }
         if ui.input(|i| i.viewport().close_requested()) {
             requests.push(Request::Close);
         }
 
         egui::Frame::central_panel(ui.style()).show(ui, |ui| {
-            let record = language.pick("貼り付けを記録する", "Record pastes");
+            // 内容が少なくても, ウィンドウ全体を塗る
+            ui.set_min_size(ui.available_size());
+            if self.own_frame {
+                header(ui, language, &mut requests);
+            }
+            let record = language.pick("クリップボードを記録する", "Record the clipboard");
             if ui.checkbox(&mut self.recording, record).changed() {
                 requests.push(Request::Record(self.recording));
             }
             ui.separator();
-            let height = (ui.available_height() - 110.0).max(60.0);
+            let height = (ui.available_height() - 76.0).max(60.0);
             ScrollArea::vertical()
                 .max_height(height)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    if self.entries.is_empty() {
+                    if self.shown.is_empty() {
                         ui.label(language.pick("履歴はありません", "No history"));
                     }
-                    for (index, entry) in self.entries.iter().enumerate() {
-                        ui.horizontal(|ui| {
-                            let mut checked = self.checked.contains(entry);
-                            if ui.checkbox(&mut checked, "").changed() && checked {
-                                self.checked.insert(entry.clone());
-                            } else if !checked {
-                                self.checked.remove(entry);
-                            }
-                            let item = Button::selectable(index == self.cursor, preview(entry));
-                            if ui.add(item.truncate()).clicked() {
-                                requests.push(Request::Paste(entry.clone()));
-                            }
+                    for (index, entry) in self.shown.iter().enumerate() {
+                        // 部品の番号を内容で決めて, 行がずれたら, 押下を引き継がない
+                        ui.push_id(entry, |ui| {
+                            ui.horizontal(|ui| {
+                                let mut checked = self.checked.contains(entry);
+                                if ui.checkbox(&mut checked, "").changed() && checked {
+                                    self.checked.insert(entry.clone());
+                                } else if !checked {
+                                    self.checked.remove(entry);
+                                }
+                                let item = Button::selectable(index == self.cursor, preview(entry));
+                                if ui.add(item.truncate()).clicked() {
+                                    requests.push(Request::Paste(entry.clone()));
+                                }
+                            })
                         });
                     }
                     if !defaults.is_empty() {
@@ -169,7 +210,7 @@ impl HistoryWindow {
                         ui.label(language.pick("定型文", "Fixed phrases"));
                     }
                     for (index, text) in defaults.iter().enumerate() {
-                        let selected = self.entries.len() + index == self.cursor;
+                        let selected = self.shown.len() + index == self.cursor;
                         let item = Button::selectable(selected, preview(text));
                         if ui.add(item.truncate()).clicked() {
                             requests.push(Request::Paste(text.clone()));
@@ -192,7 +233,7 @@ impl HistoryWindow {
                     })
                 });
             if input.secondary_clicked() || paste_key {
-                requests.push(Request::Read);
+                requests.push(Request::Read(Target::Draft));
             }
             ui.horizontal(|ui| {
                 let filled = !self.draft.trim().is_empty();
@@ -214,6 +255,27 @@ impl HistoryWindow {
                 }
             });
         });
+        if self.own_frame {
+            window_frame::edges(ui, None);
+        }
         requests
+    }
+}
+
+/// OS の枠の代わりの, 見出しと閉じるボタン.
+fn header(ui: &mut Ui, language: Language, requests: &mut Vec<Request>) {
+    let size = vec2(ui.available_width(), tabbar::HEIGHT);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::HOVER);
+    let close = Rect::from_min_max(pos2(rect.right() - tabbar::HEIGHT, rect.top()), rect.max);
+    window_frame::drag_area(ui, Rect::from_min_max(rect.min, close.left_bottom()));
+    ui.painter().text(
+        rect.left_center(),
+        Align2::LEFT_CENTER,
+        language.pick("クリップボードの履歴", "Clipboard history"),
+        FontId::proportional(14.0),
+        ui.visuals().strong_text_color(),
+    );
+    if tabbar::button(ui, close, egui::Id::unique("history-close"), "×").clicked() {
+        requests.push(Request::Close);
     }
 }

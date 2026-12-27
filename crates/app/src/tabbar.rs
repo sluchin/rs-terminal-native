@@ -3,6 +3,7 @@
 //! 端末のキー入力を奪わないように, タブとボタンはキーボードのフォーカスを受け取らない.
 
 use crate::about::NAME;
+use crate::window_frame;
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::{
     self, pos2, vec2, Align2, Color32, FontId, Id, Key, Popup, Rect, Sense, TextEdit, Ui, UiBuilder,
@@ -24,6 +25,8 @@ const ACTIVE: Color32 = Color32::from_rgb(30, 30, 30);
 const TEXT: Color32 = Color32::from_rgb(212, 212, 212);
 /// 落とす先を示す色.
 const TARGET: Color32 = Color32::from_rgb(36, 114, 200);
+/// タブが多くても, ウィンドウをつかめるように残す幅.
+const GRIP: f32 = 40.0;
 
 /// タブの右クリックのメニューで選ぶ, そのタブの画面への操作.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +56,8 @@ pub struct Shortcuts {
     pub copy: String,
     /// 貼り付け.
     pub paste: String,
+    /// すべて選択.
+    pub select_all: String,
 }
 
 /// 表示するタブ.
@@ -64,6 +69,8 @@ pub struct TabItem {
     pub label: String,
     /// 画面の文字を選んでいるか (「コピー」と「選択解除」を選べるか).
     pub selected: bool,
+    /// ピン留めしたか.
+    pub pinned: bool,
 }
 
 /// タブに出す名前を決めます. 手で付けた名前, 端末のタイトル, 「ターミナル」(英語は `Terminal`) の順に使います.
@@ -116,6 +123,8 @@ struct Rename {
 /// タブの列.
 #[derive(Debug, Default)]
 pub struct TabBar {
+    /// OS の枠を使わず, ウィンドウのボタンをこの列に置くか.
+    pub own_frame: bool,
     /// メニューの言語.
     pub language: Language,
     rename: Option<Rename>,
@@ -131,7 +140,7 @@ pub struct TabBar {
     shell_requested: Option<String>,
     /// 「≡」のメニューで, 「〜について」を選んだか.
     about_requested: bool,
-    /// 「≡」のメニューで, 貼り付けの履歴を選んだか.
+    /// 「≡」のメニューで, クリップボードの履歴を選んだか.
     history_requested: bool,
 }
 
@@ -161,7 +170,7 @@ impl TabBar {
         self.shell_requested.take()
     }
 
-    /// 貼り付けの履歴が選ばれていたら `true` を返して, 忘れます.
+    /// クリップボードの履歴が選ばれていたら `true` を返して, 忘れます.
     pub fn take_history_request(&mut self) -> bool {
         std::mem::take(&mut self.history_requested)
     }
@@ -193,7 +202,17 @@ impl TabBar {
         let language = self.language;
         let mut commands = Vec::new();
         ui.painter().rect_filled(bar, 0.0, BAR);
-        let rects = tab_rects(bar, items.len());
+        // 右端にウィンドウのボタンを置くときは, その左を, タブと「≡」に使う
+        let mut used = bar;
+        let mut tabs = bar;
+        if self.own_frame {
+            used.max.x -= window_frame::BUTTONS_WIDTH;
+            tabs.max.x = used.max.x - GRIP;
+        }
+        let rects = tab_rects(tabs, items.len());
+        // 名前を入力中のタブが閉じたら, 入力をやめる. 残すと, キーが端末に届かない
+        self.rename
+            .take_if(|rename| items.iter().all(|item| item.id != rename.id));
         for (index, (item, rect)) in items.iter().zip(&rects).enumerate() {
             let id = Id::unique(("tab", item.id));
             if item.id == active {
@@ -244,7 +263,7 @@ impl TabBar {
                         language.pick("すべて選択", "Select all"),
                         TabAction::SelectAll,
                         true,
-                        String::new(),
+                        keys.select_all,
                     ),
                     (
                         language.pick("選択解除", "Clear selection"),
@@ -271,6 +290,14 @@ impl TabBar {
                         self.tab_action = Some((item.id, action));
                     }
                 }
+                let pin = if item.pinned {
+                    language.pick("ピン留めを外す", "Unpin tab")
+                } else {
+                    language.pick("タブをピン留め", "Pin tab")
+                };
+                if ui.button(pin).clicked() {
+                    commands.push(Command::TogglePin(item.id));
+                }
                 if ui
                     .button(language.pick("タイトルを設定", "Set title"))
                     .clicked()
@@ -283,7 +310,8 @@ impl TabBar {
                 }
                 let others =
                     egui::Button::new(language.pick("他のタブを閉じる", "Close other tabs"));
-                if ui.add_enabled(items.len() > 1, others).clicked() {
+                let closable = items.iter().any(|t| t.id != item.id && !t.pinned);
+                if ui.add_enabled(closable, others).clicked() {
                     commands.push(Command::CloseOthers(item.id));
                 }
                 if ui
@@ -304,7 +332,16 @@ impl TabBar {
                 FontId::proportional(13.0),
                 TEXT,
             );
-            if button(ui, close, id.with("close"), "×").clicked() {
+            if item.pinned {
+                // 誤って閉じないように, 閉じるボタンの代わりに, ピンを出す
+                ui.painter().text(
+                    close.center(),
+                    Align2::CENTER_CENTER,
+                    "📌",
+                    FontId::proportional(12.0),
+                    TEXT,
+                );
+            } else if button(ui, close, id.with("close"), "×").clicked() {
                 commands.push(Command::CloseTab(item.id));
             }
         }
@@ -319,7 +356,12 @@ impl TabBar {
         if !shells.is_empty() {
             response.context_menu(|ui| self.shell_items(ui, shells));
         }
-        let menu = Rect::from_min_size(pos2(bar.right() - HEIGHT, bar.top()), square);
+        let menu = Rect::from_min_size(pos2(used.right() - HEIGHT, bar.top()), square);
+        if self.own_frame {
+            let grip = Rect::from_min_max(new.right_top(), menu.left_bottom());
+            window_frame::drag_area(ui, grip);
+            window_frame::buttons(ui, bar);
+        }
         let response = button(ui, menu, Id::unique("app-menu"), "≡");
         Popup::menu(&response).show(|ui| {
             if ui.button(language.pick("新しいタブ", "New tab")).clicked() {
@@ -331,7 +373,7 @@ impl TabBar {
             {
                 self.window_requested = true;
             }
-            let history = language.pick("貼り付けの履歴", "Paste history");
+            let history = language.pick("クリップボードの履歴", "Clipboard history");
             if ui.button(history).clicked() {
                 self.history_requested = true;
             }

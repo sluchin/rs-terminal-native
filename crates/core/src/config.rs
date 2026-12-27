@@ -46,8 +46,10 @@ pub struct Keybindings {
     pub copy: String,
     /// クリップボードの文字列を貼り付ける.
     pub paste: String,
-    /// 貼り付けの履歴を開く.
+    /// クリップボードの履歴を開く.
     pub paste_history: String,
+    /// 全ての文字を選ぶ.
+    pub select_all: String,
 }
 
 impl Default for Keybindings {
@@ -65,6 +67,7 @@ impl Default for Keybindings {
             copy: "Mod+Shift+C".to_string(),
             paste: "Mod+Shift+V".to_string(),
             paste_history: "Mod+Shift+H".to_string(),
+            select_all: "Mod+Shift+A".to_string(),
         }
     }
 }
@@ -99,9 +102,9 @@ pub struct Config {
     pub copy_on_select: bool,
     /// 右クリックで貼り付ける. プログラムがマウスを要求していても, 右ボタンは渡さない.
     pub right_click_paste: bool,
-    /// 貼り付けの履歴を, ファイルに保存する.
+    /// クリップボードの履歴を, ファイルに保存する.
     pub save_paste_history: bool,
-    /// 貼り付けの履歴に, いつも出す定型の文字列.
+    /// クリップボードの履歴に, いつも出す定型の文字列.
     pub paste_history_defaults: Vec<String>,
     /// キーの割り当て.
     pub keybindings: Keybindings,
@@ -176,8 +179,8 @@ impl Config {
             if MINGW_NAMES.contains(&program.to_ascii_lowercase().as_str()) {
                 return resolve(Some(program), &self.shell_args, mingw, &default.program);
             }
+            // 既定の引数 (macOS の `-l`) は, `shellArgs` を書かない限り残す
             shell.program.clone_from(program);
-            shell.args.clear();
         }
         if !self.shell_args.is_empty() {
             shell.args.clone_from(&self.shell_args);

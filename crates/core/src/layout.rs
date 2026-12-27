@@ -116,6 +116,8 @@ pub struct Tab {
     pub active_pane: u64,
     /// 手で付けた名前.
     pub name: Option<String>,
+    /// ピン留めしたか. ピン留めしたタブは, 左端に並べる.
+    pub pinned: bool,
 }
 
 /// タブと画面を変える操作.
@@ -127,8 +129,10 @@ pub enum Command {
     CloseTab(u64),
     /// このタブより右のタブを閉じる.
     CloseRight(u64),
-    /// このタブ以外を閉じる.
+    /// このタブと, ピン留めしたタブ以外を閉じる.
     CloseOthers(u64),
+    /// タブをピン留めするか, 外す.
+    TogglePin(u64),
     /// タブを選ぶ.
     SelectTab(u64),
     /// 選んでいるタブを, 前後へ移す (端では回り込む).
@@ -180,6 +184,11 @@ impl Default for Layout {
 }
 
 impl Layout {
+    /// ピン留めしたタブの数.
+    fn pinned_count(&self) -> usize {
+        self.tabs.iter().filter(|tab| tab.pinned).count()
+    }
+
     /// 並べた順のタブ.
     pub fn tabs(&self) -> &[Tab] {
         &self.tabs
@@ -212,7 +221,7 @@ impl Layout {
             }
             Command::CloseOthers(id) => {
                 if self.index(id).is_some() {
-                    self.tabs.retain(|tab| tab.id == id);
+                    self.tabs.retain(|tab| tab.id == id || tab.pinned);
                     self.active = id;
                 }
             }
@@ -229,13 +238,28 @@ impl Layout {
             Command::MoveTab(id, to) => {
                 if let Some(from) = self.index(id) {
                     let tab = self.tabs.remove(from);
-                    self.tabs.insert(to.min(self.tabs.len()), tab);
+                    // ピン留めしたタブと, ほかのタブは, 混ぜない
+                    let pinned = self.pinned_count();
+                    let (first, last) = if tab.pinned {
+                        (0, pinned)
+                    } else {
+                        (pinned, self.tabs.len())
+                    };
+                    self.tabs.insert(to.clamp(first, last), tab);
                 }
             }
             Command::MoveActive(delta) => {
                 let target = self.active_index() as isize + delta;
                 if (0..self.tabs.len() as isize).contains(&target) {
                     self.apply(Command::MoveTab(self.active, target as usize));
+                }
+            }
+            Command::TogglePin(id) => {
+                if let Some(index) = self.index(id) {
+                    let mut tab = self.tabs.remove(index);
+                    tab.pinned = !tab.pinned;
+                    // 留めたら留めたタブの末尾へ, 外したら残りのタブの先頭へ移す
+                    self.tabs.insert(self.pinned_count(), tab);
                 }
             }
             Command::Rename(id, name) => {
@@ -298,6 +322,7 @@ impl Layout {
             root: Node::Leaf(pane),
             active_pane: pane,
             name: None,
+            pinned: false,
         });
         self.active = id;
     }

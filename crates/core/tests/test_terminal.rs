@@ -195,9 +195,11 @@ fn at(row: usize, col: usize, right: bool) -> Position {
 fn selects_characters_words_and_lines() {
     let mut terminal = Terminal::new(SIZE);
     terminal.advance("ab cd:ef\r\n漢字".as_bytes());
-    // 選び始めていなければ, 広げられない
-    terminal.extend_selection(at(0, 3, true));
+    // 選び始めていなければ, その位置から選び始める
+    terminal.extend_selection(at(0, 0, false));
     assert_eq!(terminal.selected_text(), None);
+    terminal.extend_selection(at(0, 1, true));
+    assert_eq!(terminal.selected_text().as_deref(), Some("ab"));
     // 動かさないクリックは, 何も選ばない
     terminal.start_selection(at(0, 1, false), Unit::Char);
     assert_eq!(terminal.selected_text(), None);
@@ -281,4 +283,32 @@ fn resets_the_state_and_keeps_or_clears_the_text() {
     assert!(!terminal.has_selection());
     terminal.select_all();
     assert_eq!(terminal.selected_text().unwrap().trim(), "");
+}
+
+#[test]
+fn ends_a_synchronized_update_that_is_never_closed() {
+    let text = |terminal: &Terminal| -> String {
+        let screen = terminal.screen(Theme::default());
+        screen.cells.iter().map(|c| c.text.as_str()).collect()
+    };
+    let wait = || std::thread::sleep(std::time::Duration::from_millis(200));
+    let mut terminal = Terminal::new(SIZE);
+    assert!(terminal.sync_remaining().is_none());
+    terminal.advance(b"\x1b[?2026ha\x1b[6n");
+    assert!(terminal.sync_remaining().is_some());
+    assert_eq!(terminal.flush_sync(), "");
+    assert_eq!(text(&terminal), "");
+    wait();
+    // ためていた問い合わせにも, 返事をする
+    assert!(terminal.flush_sync().ends_with('R'));
+    assert_eq!(text(&terminal), "a");
+    // 描く前に次の出力が届いたときも, 期限で反映する
+    terminal.advance(b"\x1b[?2026hb");
+    wait();
+    terminal.advance(b"c");
+    assert_eq!(text(&terminal), "abc");
+    terminal.advance(b"\x1b[?2026hd");
+    terminal.reset();
+    terminal.advance(b"e");
+    assert_eq!(text(&terminal), "abcde");
 }

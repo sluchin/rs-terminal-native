@@ -37,8 +37,10 @@ pub struct Actions {
     pub paste: bool,
     /// 検索の入力欄を開く.
     pub find: bool,
-    /// 貼り付けの履歴を開く.
+    /// クリップボードの履歴を開く.
     pub history: bool,
+    /// 全ての文字を選ぶ.
+    pub select_all: bool,
     /// プログラムへ通知する, ホイールの目盛りの数 (正の数は上).
     pub wheel: i32,
     /// タブと画面を変える操作 (順に行う).
@@ -66,7 +68,24 @@ impl Input {
         let reports = modes.mouse.is_some() && !modifiers.shift;
         // 直前に押したキーが Alt を伴うか. そのキーの文字は, 続けて届く
         let mut alt_key = false;
+        // Alt と押した記号と数字. 続けて届く文字があれば, キー配列に合うその文字を送る
+        let mut symbol: Option<char> = None;
         for event in events {
+            if let (Some(c), Event::Text(text)) = (symbol, event) {
+                let mut typed = text.chars();
+                let typed = match (typed.next(), typed.next()) {
+                    (Some(typed), None) if typed.is_ascii_graphic() => typed,
+                    _ => c,
+                };
+                out.extend(['\x1b', typed]);
+                symbol = None;
+                continue;
+            }
+            if matches!(event, Event::Key { pressed: true, .. }) {
+                if let Some(c) = symbol.take() {
+                    out.extend(['\x1b', c]);
+                }
+            }
             if let Event::Key {
                 pressed: true,
                 modifiers,
@@ -114,6 +133,7 @@ impl Input {
                             Action::Paste => actions.paste = true,
                             Action::Find => actions.find = true,
                             Action::History => actions.history = true,
+                            Action::SelectAll => actions.select_all = true,
                         }
                     }
                 }
@@ -128,6 +148,18 @@ impl Input {
                     } else {
                         Scroll::PageDown
                     });
+                }
+                Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } if self.preedit.is_empty()
+                    && modifiers.alt
+                    && !modifiers.ctrl
+                    && alt_symbol(*key).is_some() =>
+                {
+                    symbol = alt_symbol(*key);
                 }
                 Event::Key {
                     key,
@@ -167,6 +199,9 @@ impl Input {
                 _ => {}
             }
         }
+        if let Some(c) = symbol {
+            out.extend(['\x1b', c]);
+        }
         // 入力を送るときは, 最新の行を表示する (ホイールから作った矢印キーは, 別の画面だけ)
         if !actions.data.is_empty() {
             actions.scrolls.push(Scroll::Bottom);
@@ -190,6 +225,17 @@ impl Input {
         let lines = self.wheel.trunc();
         self.wheel -= lines;
         lines as i32
+    }
+}
+
+/// Alt と一緒に送る, 記号と数字のキーの文字.
+fn alt_symbol(key: EguiKey) -> Option<char> {
+    let mut symbol = key.symbol_or_name().chars();
+    match (symbol.next(), symbol.next()) {
+        // `-` は, 表示用の記号 (U+2212) になっている
+        (Some('\u{2212}'), None) => Some('-'),
+        (Some(c), None) if c.is_ascii_graphic() && !c.is_ascii_alphabetic() => Some(c),
+        _ => None,
     }
 }
 

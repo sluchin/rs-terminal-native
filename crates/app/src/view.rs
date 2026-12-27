@@ -89,12 +89,12 @@ pub fn ime_rect(cursor: Rect, x11: bool) -> Rect {
     }
 }
 
-/// X11 で動いているかどうか (`winit` は, `WAYLAND_DISPLAY` があれば Wayland を使う).
+/// X11 で動いているかどうか (`winit` は, Wayland の接続先があれば Wayland を使う).
 ///
 /// # Arguments
 ///
 /// * `unix` - macOS 以外の Unix かどうか.
-/// * `wayland_display` - 環境変数 `WAYLAND_DISPLAY` の値.
+/// * `wayland_display` - 環境変数 `WAYLAND_DISPLAY` か `WAYLAND_SOCKET` の値.
 pub fn is_x11(unix: bool, wayland_display: Option<&str>) -> bool {
     unix && wayland_display.is_none_or(str::is_empty)
 }

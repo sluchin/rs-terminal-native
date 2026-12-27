@@ -14,8 +14,10 @@ pub enum Action {
     Copy,
     /// クリップボードの文字列を貼り付ける.
     Paste,
-    /// 貼り付けの履歴を開く.
+    /// クリップボードの履歴を開く.
     History,
+    /// 全ての文字を選ぶ.
+    SelectAll,
     /// 検索の入力欄を開く.
     Find,
 }
@@ -179,6 +181,7 @@ impl Keymap {
             ("copy", &bindings.copy, Action::Copy),
             ("paste", &bindings.paste, Action::Paste),
             ("pasteHistory", &bindings.paste_history, Action::History),
+            ("selectAll", &bindings.select_all, Action::SelectAll),
         ];
         let mut entries: Vec<(Chord, Action)> = Vec::new();
         let mut names = Vec::new();

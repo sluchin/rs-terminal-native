@@ -2,10 +2,13 @@
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::Duration;
 
 use rs_pty::error::PtyError;
-use rs_pty::pty::{default_shell, PtySession};
+use rs_pty::pty::{default_shell, PtySession, PtyWriter};
 use rs_pty::shell::Shell;
 
 use crate::session_log::SessionLog;
@@ -43,31 +46,41 @@ pub fn macos_shell(mut shell: Shell, has_locale: bool) -> Shell {
     shell
 }
 
-/// 記録中なら, 出力を書きます. 書けなかったときは, 記録をやめます.
-fn record(log: &Mutex<Option<SessionLog>>, text: &str) {
+/// 記録中なら, 出力を書きます. 書けなかったときは, 記録をやめて, 理由を残します.
+fn record(log: &Mutex<Option<SessionLog>>, failure: &Mutex<Option<String>>, text: &str) {
     let mut slot = lock(log);
     let failed = slot.as_mut().and_then(|log| log.write_output(text).err());
     if let Some(error) = failed {
         *slot = None;
         log::warn!("ログを書けないので, 記録をやめます: {error}");
+        *lock(failure) = Some(error.to_string());
+    }
+}
+
+/// たまった入力を, 順にプログラムへ書く. 読まないプログラムへの書き込みは戻らないので, 別のスレッドで呼ぶ.
+fn write_queued(writer: PtyWriter, queue: Receiver<String>) {
+    for data in queue {
+        // 書けないのは, プログラムが終了するときだけ
+        let _ = writer
+            .write(&data)
+            .inspect_err(|error| log::warn!("{error}"));
     }
 }
 
 /// 出力を端末に反映して, 問い合わせに返事をする関数.
 fn output_handler<F: Fn()>(
     terminal: Arc<Mutex<Terminal>>,
-    pty: Arc<Mutex<Option<PtySession>>>,
+    input: Sender<String>,
     log: Arc<Mutex<Option<SessionLog>>>,
+    failure: Arc<Mutex<Option<String>>>,
     changed: Arc<F>,
 ) -> impl Fn(String) {
     move |text| {
-        record(&log, &text);
+        record(&log, &failure, &text);
         let replies = lock(&terminal).advance(text.as_bytes());
         if !replies.is_empty() {
-            if let Some(pty) = lock(&pty).as_mut() {
-                // 返事を書けないのは, プログラムが終了するときだけ
-                let _ = pty.write(&replies);
-            }
+            // 送れないのは, プログラムが終了するときだけ
+            let _ = input.send(replies);
         }
         changed();
     }
@@ -84,8 +97,11 @@ fn exit_handler<F: Fn()>(exited: Arc<AtomicBool>, changed: Arc<F>) -> impl FnOnc
 /// 動いているシェルと, その画面.
 pub struct Session {
     terminal: Arc<Mutex<Terminal>>,
-    pty: Arc<Mutex<Option<PtySession>>>,
+    pty: PtySession,
+    /// 書き込みを待つ入力の送り先.
+    input: Sender<String>,
     log: Arc<Mutex<Option<SessionLog>>>,
+    log_failure: Arc<Mutex<Option<String>>>,
     exited: Arc<AtomicBool>,
     size: Size,
 }
@@ -113,23 +129,30 @@ impl Session {
         F: Fn() + Send + Sync + 'static,
     {
         let terminal = Arc::new(Mutex::new(Terminal::new(size)));
-        let pty: Arc<Mutex<Option<PtySession>>> = Arc::default();
+        // 起動してすぐの問い合わせへの返事も, 書き込みのスレッドが始まるまでためておく
+        let (input, queue) = channel();
         let exited = Arc::new(AtomicBool::new(false));
         let changed = Arc::new(changed);
 
         let log: Arc<Mutex<Option<SessionLog>>> = Arc::default();
-        let on_output = output_handler(terminal.clone(), pty.clone(), log.clone(), changed.clone());
+        let log_failure: Arc<Mutex<Option<String>>> = Arc::default();
+        let on_output = output_handler(
+            terminal.clone(),
+            input.clone(),
+            log.clone(),
+            log_failure.clone(),
+            changed.clone(),
+        );
         let on_exit = exit_handler(exited.clone(), changed);
-        // 起動してすぐの問い合わせにも返事ができるように, 登録するまでロックを持つ
-        let mut slot = lock(&pty);
-        *slot = Some(PtySession::spawn(
-            shell, cwd, size.rows, size.cols, on_output, on_exit,
-        )?);
-        drop(slot);
+        let pty = PtySession::spawn(shell, cwd, size.rows, size.cols, on_output, on_exit)?;
+        let writer = pty.writer();
+        thread::spawn(move || write_queued(writer, queue));
         let session = Self {
             terminal,
             pty,
+            input,
             log,
+            log_failure,
             exited,
             size,
         };
@@ -141,16 +164,10 @@ impl Session {
         lock(&self.terminal)
     }
 
-    /// 入力を, プログラムへ送ります.
-    ///
-    /// # Errors
-    ///
-    /// 書き込みに失敗したとき.
-    pub fn write(&self, data: &str) -> Result<(), PtyError> {
-        // 疑似端末は, 起動に成功した後は, 常にある
-        lock(&self.pty)
-            .as_mut()
-            .map_or(Ok(()), |pty| pty.write(data))
+    /// 入力を, プログラムへ送ります. 書き終わるのを待ちません.
+    pub fn write(&self, data: &str) {
+        // 送れないのは, 書き込みのスレッドが無いときだけ (プログラムの終了と同じに扱う)
+        let _ = self.input.send(data.to_string());
     }
 
     /// 端末の大きさを変えます. 同じ大きさなら, 何もしません.
@@ -164,9 +181,7 @@ impl Session {
         }
         self.size = size;
         lock(&self.terminal).resize(size);
-        lock(&self.pty)
-            .as_ref()
-            .map_or(Ok(()), |pty| pty.resize(size.rows, size.cols))
+        self.pty.resize(size.rows, size.cols)
     }
 
     /// これから先の出力を記録します. 記録中なら, 置き換えます.
@@ -177,6 +192,27 @@ impl Session {
     /// 記録をやめます.
     pub fn stop_log(&self) {
         *lock(&self.log) = None;
+    }
+
+    /// 記録を書けずにやめていれば, その理由を返して, 忘れます.
+    pub fn take_log_failure(&self) -> Option<String> {
+        lock(&self.log_failure).take()
+    }
+
+    /// 期限を過ぎた同期更新を反映します.
+    ///
+    /// # Returns
+    ///
+    /// まだ期限の前なら, 残りの時間 (その後に, もう一度呼ぶ).
+    pub fn flush_sync(&self) -> Option<Duration> {
+        let (replies, remaining) = {
+            let mut terminal = lock(&self.terminal);
+            (terminal.flush_sync(), terminal.sync_remaining())
+        };
+        if !replies.is_empty() {
+            self.write(&replies);
+        }
+        remaining
     }
 
     /// 出力を記録中かどうか.
@@ -192,8 +228,6 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
-        if let Some(pty) = lock(&self.pty).as_mut() {
-            pty.kill();
-        }
+        self.pty.kill();
     }
 }

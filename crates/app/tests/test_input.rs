@@ -254,3 +254,21 @@ fn drops_the_text_of_an_alt_key_released_before_the_frame() {
     ];
     assert_eq!(send(&next), "\x1bwe");
 }
+
+#[test]
+fn alt_sends_symbols_and_digits() {
+    let alt = Modifiers::ALT;
+    let text = |t: &str| Event::Text(t.to_string());
+    let send = |events: &[Event]| translate(&mut Input::default(), events, alt);
+    assert_eq!(send(&[key(Key::Period, alt), text(".")]), "\x1b.");
+    assert_eq!(send(&[key(Key::Minus, alt), text("-")]), "\x1b-");
+    // キー配列に合う文字を使う
+    assert_eq!(send(&[key(Key::Period, alt), text(">")]), "\x1b>");
+    // 文字が届かないか, 記号でなければ, キーの記号を送る
+    assert_eq!(send(&[key(Key::Num1, alt)]), "\x1b1");
+    assert_eq!(send(&[key(Key::Minus, alt), text("\u{2013}")]), "\x1b-");
+    assert_eq!(
+        send(&[key(Key::Num1, alt), key(Key::Num2, alt)]),
+        "\x1b1\x1b2"
+    );
+}

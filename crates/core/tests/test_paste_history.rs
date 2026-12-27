@@ -81,3 +81,65 @@ fn remembers_whether_to_record() {
     assert!(!nowhere.recording());
     std::fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+fn remembers_what_not_to_import_without_writing_the_text() {
+    let directory = directory("excluded");
+    let file = directory.join("paste_history.json");
+    let mut history = PasteHistory::new(Some(file.clone()));
+    history.exclude(&["secret".to_string()], true).unwrap();
+    // ほかのウィンドウと, 次の起動にも伝わる
+    let mut other = PasteHistory::new(Some(file.clone()));
+    assert!(other.excluded("secret", true));
+    let saved = std::fs::read_to_string(directory.join("paste_history.excluded")).unwrap();
+    assert!(!saved.contains("secret"));
+    other.include("nothing", true).unwrap();
+    other.include("secret", true).unwrap();
+    assert!(!history.excluded("secret", true));
+    // 保存しないときは, 覚えるだけで, ファイルは消せる
+    history.exclude(&["memory".to_string()], false).unwrap();
+    assert!(history.excluded("memory", false));
+    history.add("saved", true).unwrap();
+    history.discard_files().unwrap();
+    assert!(!file.exists());
+    assert!(!directory.join("paste_history.excluded").exists());
+    PasteHistory::default().discard_files().unwrap();
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn keeps_a_malformed_file_aside() {
+    let directory = directory("malformed");
+    let file = directory.join("paste_history.json");
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(&file, "[\"keep\",]").unwrap();
+    let mut history = PasteHistory::new(Some(file));
+    history.add("new", true).unwrap();
+    let backup = directory.join("paste_history.json.bak");
+    assert_eq!(std::fs::read_to_string(&backup).unwrap(), "[\"keep\",]");
+    assert_eq!(history.list(true), ["new"]);
+    history.clear().unwrap();
+    assert!(!backup.exists());
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn tells_whether_the_clipboard_has_changed() {
+    let directory = directory("seen");
+    let file = directory.join("paste_history.json");
+    let mut history = PasteHistory::new(Some(file.clone()));
+    assert!(history.see("a", true));
+    assert!(!history.see("a", true));
+    // ほかのウィンドウにも伝わる
+    assert!(!PasteHistory::new(Some(file.clone())).see("a", true));
+    assert!(history.see("b", true));
+    // 保存しないときは, 覚えるだけ
+    assert!(history.see("c", false));
+    assert!(!history.see("c", false));
+    history.discard_files().unwrap();
+    assert!(!directory.join("paste_history.seen").exists());
+    // 書けなくても, 変わったと答える
+    std::fs::create_dir_all(directory.join("paste_history.seen")).unwrap();
+    assert!(history.see("d", true));
+    std::fs::remove_dir_all(directory).unwrap();
+}

@@ -127,7 +127,7 @@ fn records_from_the_menu_and_stops() {
     let path = screen.home.join("out.log");
     screen.choose("ログを開始");
     screen.until(|app| app.session().logging());
-    screen.app.session().write("abc\r").unwrap();
+    screen.app.session().write("abc\r");
     screen.until(|_| {
         std::fs::read_to_string(&path)
             .unwrap()
@@ -185,4 +185,16 @@ fn records_nothing_without_a_dialog() {
     std::thread::sleep(Duration::from_millis(100));
     screen.frame(Vec::new());
     assert!(!screen.app.session().logging());
+}
+
+// `/dev/full` は, 開けるが書けない. Linux にだけある
+#[cfg(target_os = "linux")]
+#[test]
+fn says_so_when_the_log_cannot_be_written() {
+    let mut s = Screen::new("full", |_, _| Some("/dev/full".into()));
+    s.choose("ログを開始");
+    s.until(|app| app.session().logging());
+    s.app.session().write("\r");
+    s.until(|app| !app.messages().is_empty());
+    assert!(s.app.messages()[0].contains("記録をやめました"));
 }

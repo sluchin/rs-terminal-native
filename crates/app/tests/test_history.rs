@@ -1,4 +1,4 @@
-//! 貼り付けの履歴のウィンドウを, 画面の操作で確かめる.
+//! クリップボードの履歴のウィンドウを, 画面の操作で確かめる.
 //! テストの画面は複数のウィンドウを持てないので, 元のウィンドウの中に出る.
 #![cfg(unix)]
 
@@ -135,7 +135,7 @@ impl Screen {
 
     fn open(&mut self) {
         self.click(pos2(900.0 - HEIGHT / 2.0, HEIGHT / 2.0));
-        self.press("貼り付けの履歴");
+        self.press("クリップボードの履歴");
         assert!(self.shown());
     }
 
@@ -179,9 +179,9 @@ fn keeps_what_was_pasted_and_pastes_it_again_while_staying_open() {
     assert_eq!(screen.saved(), ["first"]);
 
     screen.open();
-    screen.frame(vec![Event::WindowFocused(true)]);
-    screen.settle();
-    assert_eq!(screen.saved(), ["first"], "開くだけでは足さない");
+    // 開いたときのクリップボードは, 端末に渡さず, 履歴に足す
+    screen.clipboard("outside");
+    assert_eq!(screen.saved(), ["outside", "first"]);
     screen.press("first");
     screen.press("fixed");
     assert!(screen.shown(), "貼り付けても閉じない");
@@ -189,7 +189,7 @@ fn keeps_what_was_pasted_and_pastes_it_again_while_staying_open() {
     screen.key(Key::ArrowUp, Modifiers::NONE);
     screen.key(Key::N, Modifiers::CTRL);
     screen.key(Key::Enter, Modifiers::NONE);
-    screen.until("firstfixedfixed");
+    screen.until("fixedfirst");
 
     // 開いたままもう一度開いても, 1 つのまま. ショートカットでも開く
     screen.key(Key::H, Modifiers::COMMAND | Modifiers::SHIFT);
@@ -211,6 +211,10 @@ fn adds_and_deletes_entries() {
     }]);
     screen.settle();
     screen.open();
+    // 空のクリップボードは何も届かないので, 待つのをやめるまで描く
+    for _ in 0..40 {
+        screen.frame(Vec::new());
+    }
     assert_eq!(screen.saved(), ["two", "one"]);
 
     // 入力欄に書くか, 右クリックで貼って, 追加する
@@ -228,6 +232,11 @@ fn adds_and_deletes_entries() {
     // Delete は, チェックが無ければ, 選んでいる項目を消す
     screen.click(pos2(5.0, 650.0));
     screen.key(Key::Delete, Modifiers::NONE);
+    assert_eq!(screen.saved(), ["two", "one"]);
+    // 消した内容は, クリップボードに残っていても, 自動では入れ直さない
+    screen.frame(vec![Event::WindowFocused(true)]);
+    screen.settle();
+    screen.clipboard("typed pasted!");
     assert_eq!(screen.saved(), ["two", "one"]);
 
     // チェックを付けた項目だけを消す
@@ -263,7 +272,7 @@ fn says_so_when_it_cannot_save() {
     std::fs::create_dir_all(screen.directory.join("paste_history.json")).unwrap();
     screen.frame(vec![Event::Paste("lost".to_string())]);
     screen.settle();
-    assert!(screen.app.messages()[0].contains("貼り付けの履歴を保存できません"));
+    assert!(screen.app.messages()[0].contains("クリップボードの履歴を保存できません"));
 }
 
 #[test]
@@ -284,21 +293,203 @@ fn closes_with_the_window_button() {
 }
 
 #[test]
-fn keeps_the_title_readable() {
-    let title = |ascii| history::builder(Language::default(), ascii).title;
-    assert_eq!(title(false).as_deref(), Some("貼り付けの履歴"));
-    assert_eq!(title(true).as_deref(), Some("Paste history"));
+fn titles_the_window_in_the_language() {
+    let title = history::builder(Language::default(), false).title;
+    assert_eq!(title.as_deref(), Some("クリップボードの履歴"));
 }
 
 #[test]
 fn records_only_while_checked() {
     let mut screen = Screen::new("record", "{}");
+    // ウィンドウに戻ると, ほかのアプリでコピーした文字列を取り込む
+    screen.frame(vec![Event::WindowFocused(true)]);
+    screen.settle();
     screen.clipboard("before");
-    screen.open();
-    screen.press("貼り付けを記録する");
-    screen.clipboard("secret");
     assert_eq!(screen.saved(), ["before"]);
-    screen.press("貼り付けを記録する");
+    screen.open();
+    screen.clipboard("before");
+    screen.press("クリップボードを記録する");
+    screen.clipboard("secret");
+    screen.frame(vec![Event::WindowFocused(true)]);
+    screen.settle();
+    assert_eq!(screen.saved(), ["before"]);
+    // 再開するときのクリップボードは, 取り込まない
+    screen.press("クリップボードを記録する");
+    screen.clipboard("password");
+    screen.frame(vec![Event::WindowFocused(true)]);
+    screen.settle();
+    screen.clipboard("password");
+    assert_eq!(screen.saved(), ["before"]);
     screen.clipboard("after");
     assert_eq!(screen.saved(), ["after", "before"]);
+}
+
+#[test]
+fn asks_for_the_clipboard_only_once_at_a_time() {
+    // 2 回求めると, 2 つ目が端末に貼り付く
+    let mut screen = Screen::new("once", "{}");
+    let requests = |output: egui::FullOutput| {
+        output
+            .viewport_output
+            .values()
+            .flat_map(|viewport| &viewport.commands)
+            .filter(|command| matches!(command, egui::ViewportCommand::RequestPaste))
+            .count()
+    };
+    let mut count = requests(screen.frame(vec![Event::Key {
+        key: Key::H,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::COMMAND | Modifiers::SHIFT,
+    }]));
+    // 開いたウィンドウが前面に来る
+    for _ in 0..3 {
+        count += requests(screen.frame(vec![Event::WindowFocused(true)]));
+    }
+    assert_eq!(count, 1);
+}
+
+/// 最小化している元のウィンドウで, 1 回描く.
+fn minimized(screen: &mut Screen, events: Vec<Event>, time: f64) -> usize {
+    let mut input = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900.0, 700.0))),
+        time: Some(time),
+        events,
+        ..Default::default()
+    };
+    let root = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+    root.minimized = Some(true);
+    let app = &mut screen.app;
+    let mut output = screen.context.run_ui(input, |ui| {
+        app.ui(ui, &mut eframe::Frame::_new_kittest());
+    });
+    output.textures_delta.clear();
+    output
+        .viewport_output
+        .values()
+        .flat_map(|viewport| &viewport.commands)
+        .filter(|command| matches!(command, egui::ViewportCommand::RequestPaste))
+        .count()
+}
+
+#[test]
+fn asks_only_once_while_the_window_is_minimized() {
+    let mut screen = Screen::new("hidden", "{}");
+    let count: usize = (1..6)
+        .map(|n| {
+            let focused = vec![Event::WindowFocused(true)];
+            minimized(&mut screen, focused, f64::from(n) * 10.0)
+        })
+        .sum();
+    assert_eq!(count, 1);
+    // 遅れて届いた内容は, 端末ではなく, 履歴に入る
+    minimized(&mut screen, vec![Event::Paste("late".to_string())], 60.0);
+    assert_eq!(screen.saved(), ["late"]);
+}
+
+#[test]
+fn does_not_paste_another_entry_when_the_list_moves_under_the_pointer() {
+    let mut screen = Screen::new("shift", "{}");
+    screen.clipboard("aaa");
+    screen.clipboard("bbb");
+    screen.open();
+    for _ in 0..40 {
+        screen.frame(Vec::new());
+    }
+    let pos = screen.find("aaa").unwrap();
+    let button = |pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    screen.frame(vec![Event::PointerMoved(pos)]);
+    screen.frame(vec![Event::WindowFocused(true), button(true)]);
+    screen.clipboard("new");
+    screen.frame(vec![button(false)]);
+    screen.settle();
+    screen.key(Key::Escape, Modifiers::NONE);
+    screen.key(Key::Enter, Modifiers::NONE);
+    screen.until("got-aaa");
+}
+
+#[test]
+fn keeps_deleted_entries_out_after_a_restart() {
+    let mut screen = Screen::new("restart", "{}");
+    screen.open();
+    screen.clipboard("password");
+    screen.press("全履歴を消去");
+    let history = rs_terminal_native_core::paste_history::PasteHistory::new(Some(
+        screen.directory.join("paste_history.json"),
+    ));
+    assert!(history.excluded("password", true));
+}
+
+#[test]
+fn follows_the_chosen_entry_when_a_newer_one_arrives() {
+    let mut screen = Screen::new("follow", "{}");
+    screen.clipboard("aaa");
+    screen.clipboard("bbb");
+    screen.open();
+    for _ in 0..40 {
+        screen.frame(Vec::new());
+    }
+    screen.key(Key::ArrowDown, Modifiers::NONE);
+    screen.frame(vec![Event::WindowFocused(true)]);
+    screen.clipboard("new");
+    screen.key(Key::Enter, Modifiers::NONE);
+    screen.until("got-aaa");
+}
+
+#[test]
+fn removes_the_saved_history_when_saving_is_turned_off() {
+    let mut screen = Screen::new("off", "{}");
+    screen.clipboard("secret");
+    assert_eq!(screen.saved(), ["secret"]);
+    let config = screen.directory.join("config.json");
+    std::fs::write(config, r#"{"savePasteHistory": false}"#).unwrap();
+    screen.frame(vec![Event::WindowFocused(true)]);
+    screen.settle();
+    assert!(!screen.directory.join("paste_history.json").exists());
+}
+
+#[test]
+fn says_so_when_it_cannot_take_a_text_back() {
+    let mut screen = Screen::new("include", "{}");
+    screen.open();
+    screen.clipboard("word");
+    screen.press("全履歴を消去");
+    // 一時ファイルの場所にディレクトリがあると, 書けない
+    let temporary = screen.directory.join("paste_history.excluded.tmp");
+    std::fs::create_dir_all(temporary).unwrap();
+    screen.frame(vec![Event::MiddleClickPaste {
+        pos: pos2(100.0, 300.0),
+        text: "word".to_string(),
+    }]);
+    screen.settle();
+    assert!(screen.saved().contains(&"word".to_string()));
+}
+
+#[test]
+fn keeps_the_order_when_the_clipboard_has_not_changed() {
+    let mut screen = Screen::new("unchanged", "{}");
+    let back = |screen: &mut Screen, text: &str| {
+        screen.frame(vec![Event::WindowFocused(true)]);
+        screen.settle();
+        screen.clipboard(text);
+    };
+    back(&mut screen, "copied");
+    screen.frame(vec![Event::MiddleClickPaste {
+        pos: pos2(100.0, 300.0),
+        text: "selected".to_string(),
+    }]);
+    screen.settle();
+    assert_eq!(screen.saved(), ["selected", "copied"]);
+    back(&mut screen, "copied");
+    assert_eq!(screen.saved(), ["selected", "copied"]);
+    // 変わっていれば, 前と同じ内容に戻っても, 取り込む
+    back(&mut screen, "other");
+    back(&mut screen, "copied");
+    assert_eq!(screen.saved(), ["copied", "other", "selected"]);
 }

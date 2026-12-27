@@ -149,3 +149,28 @@ fn selects_a_pane_in_another_tab() {
     layout.apply(Command::SelectPane(pane));
     assert_eq!(layout.active_tab().id, tab);
 }
+
+#[test]
+fn keeps_pinned_tabs_at_the_left_and_open() {
+    let mut layout = Layout::default();
+    layout.apply(Command::NewTab);
+    layout.apply(Command::NewTab);
+    let ids = |layout: &Layout| layout.tabs().iter().map(|t| t.id).collect::<Vec<_>>();
+    let t = ids(&layout);
+    layout.apply(Command::TogglePin(t[2]));
+    layout.apply(Command::TogglePin(t[1]));
+    assert_eq!(ids(&layout), [t[2], t[1], t[0]]);
+    // ピン留めの内と外は, 混ざらない
+    layout.apply(Command::MoveTab(t[2], 2));
+    assert_eq!(ids(&layout), [t[1], t[2], t[0]]);
+    layout.apply(Command::MoveTab(t[0], 0));
+    assert_eq!(ids(&layout), [t[1], t[2], t[0]]);
+    layout.apply(Command::CloseOthers(t[0]));
+    assert_eq!(layout.tabs().len(), 3);
+    layout.apply(Command::CloseOthers(t[1]));
+    assert_eq!(ids(&layout), [t[1], t[2]]);
+    layout.apply(Command::TogglePin(t[1]));
+    assert_eq!(ids(&layout), [t[2], t[1]]);
+    assert!(!layout.tabs()[1].pinned);
+    layout.apply(Command::TogglePin(999));
+}

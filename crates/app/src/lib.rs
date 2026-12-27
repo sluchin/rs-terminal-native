@@ -6,7 +6,7 @@ pub mod about;
 pub mod app;
 /// 設定のフォントを読み込むモジュール.
 pub mod fonts;
-/// 貼り付けの履歴のウィンドウ.
+/// クリップボードの履歴のウィンドウ.
 pub mod history;
 /// 画面の入力を, 端末へ送る文字列にするモジュール.
 pub mod input;
@@ -24,3 +24,4 @@ pub mod searchbar;
 pub mod tabbar;
 /// 端末の画面を描くモジュール.
 pub mod view;
+pub mod window_frame;

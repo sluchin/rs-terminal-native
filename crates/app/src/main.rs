@@ -57,6 +57,17 @@ fn main() -> eframe::Result {
         clipboard_shortcuts: false,
         ..Default::default()
     };
+    let x11 = view::is_x11(
+        cfg!(all(unix, not(target_os = "macos"))),
+        // `winit` は, `WAYLAND_SOCKET` だけでも Wayland を使う
+        ["WAYLAND_DISPLAY", "WAYLAND_SOCKET"]
+            .iter()
+            .find_map(|name| std::env::var(name).ok().filter(|value| !value.is_empty()))
+            .as_deref(),
+    );
+    // Wayland では OS が枠を描かないので, タブの列にウィンドウのボタンを置く
+    let own_frame = cfg!(all(unix, not(target_os = "macos"))) && !x11;
+    options.viewport = options.viewport.with_decorations(!own_frame);
     if std::env::args().any(|arg| arg == NEW_WINDOW) {
         // 復元した位置のままだと, 元のウィンドウの真上に重なる. Windows と macOS では, ずれない
         options.window_builder = Some(Box::new(|mut viewport| {
@@ -69,10 +80,6 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |creation| {
             startup.mark("window");
-            let x11 = view::is_x11(
-                cfg!(all(unix, not(target_os = "macos"))),
-                std::env::var("WAYLAND_DISPLAY").ok().as_deref(),
-            );
             let mut shell = login_shell();
             if cfg!(target_os = "macos") {
                 let has_locale = ["LC_ALL", "LC_CTYPE", "LANG"]
@@ -95,6 +102,9 @@ fn main() -> eframe::Result {
             };
             let mut app = App::with_settings(creation.egui_ctx.clone(), settings, x11)?;
             startup.mark("shell");
+            if own_frame {
+                app.use_own_frame();
+            }
             app.record_startup_to(startup);
             Ok(Box::new(app))
         }),

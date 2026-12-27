@@ -38,6 +38,8 @@ enum State {
     Osc,
     /// OSC の途中で ESC が来た直後 (`ESC \` の終わりを待つ).
     OscEscape,
+    /// DCS, SOS, PM, APC (`ESC P` など) の途中. `ESC \` まで (BEL では終わらない).
+    Control,
     /// 文字集合の指定 (`ESC (` など) の直後. 1 文字で終わる.
     Charset,
 }
@@ -67,6 +69,7 @@ impl PlainFilter {
                 State::Escape => match c {
                     '[' => State::Csi,
                     ']' => State::Osc,
+                    'P' | 'X' | '^' | '_' => State::Control,
                     '(' | ')' | '*' | '+' | '#' | '%' => State::Charset,
                     _ => State::Text,
                 },
@@ -77,6 +80,8 @@ impl PlainFilter {
                     '\x1b' => State::OscEscape,
                     _ => State::Osc,
                 },
+                State::Control if c == '\x1b' => State::OscEscape,
+                State::Control => State::Control,
                 State::OscEscape | State::Charset => State::Text,
             };
         }

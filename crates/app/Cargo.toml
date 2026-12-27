@@ -9,7 +9,19 @@ repository.workspace = true
 
 [dependencies]
 dirs = "6"
-eframe = { version = "0.38", features = ["persistence"] }
+# 既定の機能のうち `winit/default` を外す. Wayland の枠を描くライブラリ (sctk-adwaita) は使わず, 自分で描く
+eframe = { version = "0.38", default-features = false, features = [
+    "accesskit",
+    "clipboard",
+    "default_fonts",
+    "links",
+    "persistence",
+    "system_fonts",
+    "wayland",
+    "web_screen_reader",
+    "wgpu",
+    "x11",
+] }
 env_logger = "0.11"
 fontdb = "0.23"
 log = "0.4"
@@ -26,6 +38,10 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(tarpaulin_include)'] }
 
 [target."cfg(unix)".dependencies]
 libc = "0.2"
+
+# libwayland は, `winit` の既定と同じく, 実行時に読み込む
+[target."cfg(all(unix, not(target_os = \"macos\")))".dependencies]
+winit = { version = "0.30", default-features = false, features = ["wayland", "wayland-dlopen"] }
 
 
 # インストーラの設定 (cargo-packager). 版, 説明, 作者, 実行ファイルは, Cargo の値を使う.

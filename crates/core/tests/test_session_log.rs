@@ -77,3 +77,11 @@ fn makes_the_name_and_the_timestamp_from_the_current_time() {
     assert!(name.starts_with("rs-terminal-native-") && name.ends_with(".log"));
     assert_eq!(local_timestamp().len(), "[2026-12-14 09:30:00] ".len());
 }
+
+#[test]
+fn removes_the_contents_of_control_strings() {
+    let mut filter = PlainFilter::default();
+    let mut out = filter.feed("a\x1bPq#0;2\x07;0\x1b");
+    out += &filter.feed("\\b\x1b_apc\x1b\\c\x1b^pm\x1b\\d\x1bXsos\x1b\\e");
+    assert_eq!(out, "abcde");
+}

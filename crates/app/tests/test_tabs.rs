@@ -371,9 +371,9 @@ fn closes_panes_and_the_window_when_shells_exit() {
     let first = s.active_pane();
     s.app.apply(Command::Split(Direction::Row));
     let second = s.active_pane();
-    s.app.pane(second).unwrap().write("\n").unwrap();
+    s.app.pane(second).unwrap().write("\n");
     s.until(|s, _| s.app.layout().panes() == [first]);
-    s.app.session().write("\n").unwrap();
+    s.app.session().write("\n");
     s.until(|_, output| {
         output.viewport_output[&ViewportId::ROOT]
             .commands
@@ -508,8 +508,14 @@ fn works_on_the_pane_from_the_tab_menu() {
 
     // キーを右に出す. 何も選んでいないので, コピーと選択解除は押せない
     s.right_click(tab(0));
-    for text in ["Ctrl+Shift+F", "Ctrl+Shift+C", "Ctrl+Shift+V"] {
-        assert!(s.find(text).is_some(), "{text}");
+    let modifier = if cfg!(target_os = "macos") {
+        "Cmd"
+    } else {
+        "Ctrl"
+    };
+    for key in ["F", "C", "V"] {
+        let text = format!("{modifier}+Shift+{key}");
+        assert!(s.find(&text).is_some(), "{text}");
     }
     assert!(commands(&s.choose("コピー")).is_empty());
     s.key(Key::Escape, Modifiers::NONE);
@@ -542,4 +548,98 @@ fn works_on_the_pane_from_the_tab_menu() {
     menu(&mut s, "検索");
     s.frame(Vec::new());
     assert!(s.find("Aa").is_some());
+}
+
+#[test]
+fn pins_a_tab_and_selects_all_with_the_key() {
+    let mut s = Screen::new("printf 'hello\\r\\n'; read line");
+    let pane = s.active_pane();
+    s.until(|s, _| s.size(pane).1.contains("hello"));
+    s.key(Key::A, shift());
+    assert!(s.app.session().terminal().has_selection());
+
+    let first = s.tabs()[0];
+    s.app.apply(Command::NewTab);
+    s.frame(Vec::new());
+    s.right_click(tab(1));
+    s.choose("タブをピン留め");
+    s.frame(Vec::new());
+    assert_eq!(s.tabs()[1], first, "留めたタブは左端へ移る");
+    assert!(s.find("📌").is_some());
+    // ほかに閉じられるタブが無いので, 押せない
+    s.right_click(tab(1));
+    s.choose("他のタブを閉じる");
+    assert_eq!(s.tabs().len(), 2);
+    s.key(Key::Escape, Modifiers::NONE);
+    s.right_click(tab(0));
+    s.choose("ピン留めを外す");
+    s.frame(Vec::new());
+    assert!(s.find("📌").is_none());
+}
+
+#[test]
+fn stops_renaming_when_the_tab_closes() {
+    let mut s = Screen::new("read x; exit 0");
+    s.app.apply(Command::NewTab);
+    s.frame(Vec::new());
+    let first = s.app.layout().tabs()[0].clone();
+    s.right_click(tab(0));
+    s.choose("タイトルを設定");
+    s.frame(Vec::new());
+    s.app.pane(first.active_pane).unwrap().write("\r");
+    s.until(|s, _| s.tabs().len() == 1);
+    s.frame(Vec::new());
+    // 残ったタブに, キーが届く
+    s.key(Key::Enter, Modifiers::NONE);
+    s.until(|s, _| s.app.session().exited());
+}
+
+#[test]
+fn selects_with_shift_drag_while_the_program_wants_the_mouse() {
+    let mut s = Screen::new("printf 'hello world\\033[?1000h'; read x");
+    s.until(|s, _| s.app.session().terminal().modes().mouse.is_some());
+    let shift = Modifiers::SHIFT;
+    let (from, to) = (pos2(2.0, HEIGHT + 5.0), pos2(60.0, HEIGHT + 5.0));
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: shift,
+    };
+    s.frame(vec![
+        Event::ModifiersChanged(shift),
+        Event::PointerMoved(from),
+        button(from, true),
+    ]);
+    s.frame(vec![Event::PointerMoved(to)]);
+    s.frame(vec![button(to, false)]);
+    assert!(s.app.session().terminal().selected_text().is_some());
+}
+
+#[test]
+fn drops_the_composition_when_another_pane_is_chosen() {
+    let mut s = Screen::new("read x; exit 0");
+    s.app.apply(Command::Split(Direction::Row));
+    s.frame(Vec::new());
+    let right = s.active_pane();
+    let preedit = |text: &str| {
+        Event::Ime(egui::ImeEvent::Preedit {
+            text: text.to_string(),
+            active_range_chars: None,
+        })
+    };
+    s.frame(vec![preedit("あ")]);
+    s.click(pos2(100.0, 200.0));
+    s.frame(vec![preedit("")]);
+    s.click(pos2(600.0, 200.0));
+    assert_eq!(s.active_pane(), right);
+    s.key(Key::Enter, Modifiers::NONE);
+    s.until(|s, _| s.app.pane(right).is_none());
+}
+
+#[test]
+fn redraws_after_an_unfinished_synchronized_update() {
+    let mut s = Screen::new("printf '\\033[?2026hheld'; read x");
+    s.until(|s, _| s.app.session().terminal().sync_remaining().is_some());
+    s.until(|s, _| s.size(s.active_pane()).1.contains("held"));
 }
