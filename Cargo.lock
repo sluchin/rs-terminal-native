@@ -3136,11 +3136,13 @@ dependencies = [
  "alacritty_terminal",
  "chrono",
  "dirs",
+ "getrandom",
  "log",
  "regex-syntax",
  "rs-pty",
  "serde",
  "serde_json",
+ "siphasher",
 ]
 
 [[package]]

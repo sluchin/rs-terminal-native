@@ -71,6 +71,7 @@ fn open_window(program: Option<PathBuf>) -> Vec<String> {
         choose_log: |_, _| None,
         program,
         mingw: None,
+        data: None,
         language: Language::default(),
     };
     let mut app = App::with_settings(context.clone(), settings, false).unwrap();

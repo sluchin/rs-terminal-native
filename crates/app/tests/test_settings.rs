@@ -48,6 +48,7 @@ impl Directory {
             choose_log: |_, _| None,
             program: None,
             mingw: None,
+            data: None,
             language: Language::default(),
         }
     }

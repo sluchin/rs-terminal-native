@@ -4,6 +4,8 @@ use std::collections::HashSet;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
+use siphasher::sip::SipHasher24;
+
 /// 残す件数.
 pub const MAX_ENTRIES: usize = 50;
 /// 履歴に残す文字列の, 最大の文字数. これより長い文字列は残さない.
@@ -11,8 +13,14 @@ pub const MAX_LENGTH: usize = 100_000;
 /// 自動では取り込まない文字列を, 覚える件数.
 const MAX_EXCLUDED: usize = 200;
 
+/// ハッシュの鍵.
+type Key = [u8; 16];
+
 /// 新しい順の履歴.
-#[derive(Debug, Default)]
+///
+/// ハッシュには端末ごとの乱数の鍵を使う. 鍵を設定ディレクトリと別の場所に置くと, 設定ディレクトリだけが
+/// 持ち出されても, 消した内容を総当たりで調べられない.
+#[derive(Debug)]
 pub struct PasteHistory {
     path: Option<PathBuf>,
     /// ファイルに保存しないときの履歴.
@@ -23,6 +31,16 @@ pub struct PasteHistory {
     excluded: Vec<u64>,
     /// 前に見たクリップボードの内容の, ハッシュ.
     seen: Option<u64>,
+    /// ハッシュの鍵の保存先.
+    key_file: Option<PathBuf>,
+    /// 保存しないときの, ハッシュの鍵.
+    memory_key: Key,
+}
+
+impl Default for PasteHistory {
+    fn default() -> Self {
+        Self::new(None)
+    }
 }
 
 impl PasteHistory {
@@ -33,12 +51,20 @@ impl PasteHistory {
     /// * `path` - 保存するファイル. [`None`] なら, 保存しない.
     pub fn new(path: Option<PathBuf>) -> Self {
         Self {
+            key_file: path.as_deref().map(|path| path.with_extension("key")),
+            memory_key: random_key(),
             path,
             memory: Vec::new(),
             paused: false,
             excluded: Vec::new(),
             seen: None,
         }
+    }
+
+    /// ハッシュの鍵の保存先を, 履歴の隣から変えます.
+    pub fn with_key_file(mut self, file: PathBuf) -> Self {
+        self.key_file = Some(file);
+        self
     }
 
     /// 新しい順の一覧. 保存するときは, ほかのウィンドウが書いた内容も含むように, 毎回読みます.
@@ -105,7 +131,8 @@ impl PasteHistory {
     ///
     /// ファイルを書けないとき.
     pub fn exclude(&mut self, texts: &[String], save: bool) -> Result<(), String> {
-        let mut hashes: Vec<u64> = texts.iter().map(|text| hash(text)).collect();
+        let key = self.key(save);
+        let mut hashes: Vec<u64> = texts.iter().map(|text| hash(key, text)).collect();
         let mut seen: HashSet<u64> = hashes.iter().copied().collect();
         hashes.extend(
             self.exclusions(save)
@@ -122,9 +149,9 @@ impl PasteHistory {
     ///
     /// ファイルを書けないとき.
     pub fn include(&mut self, text: &str, save: bool) -> Result<(), String> {
+        let target = hash(self.key(save), text);
         let mut hashes = self.exclusions(save);
         let count = hashes.len();
-        let target = hash(text);
         hashes.retain(|h| *h != target);
         if hashes.len() == count {
             return Ok(());
@@ -134,13 +161,14 @@ impl PasteHistory {
 
     /// 自動では取り込まない文字列かどうか.
     pub fn excluded(&self, text: &str, save: bool) -> bool {
-        self.exclusions(save).contains(&hash(text))
+        let target = hash(self.key(save), text);
+        self.exclusions(save).contains(&target)
     }
 
     /// クリップボードの内容を覚えて, 前に覚えた内容から変わったかどうかを返します.
     /// 保存するときは, ほかのウィンドウと次の起動にも伝わるように, ハッシュをファイルに書きます.
     pub fn see(&mut self, text: &str, save: bool) -> bool {
-        let new = hash(text);
+        let new = hash(self.key(save), text);
         let file = match &self.path {
             Some(path) if save => Some(seen_file(path)),
             _ => None,
@@ -176,7 +204,19 @@ impl PasteHistory {
         delete(path)?;
         delete(&backup(path))?;
         delete(&exclusion_file(path))?;
-        delete(&seen_file(path))
+        delete(&seen_file(path))?;
+        self.key_file.as_deref().map_or(Ok(()), delete)
+    }
+
+    /// ハッシュの鍵. 保存するときは, ファイルから読み, 無ければ作る.
+    fn key(&self, save: bool) -> Key {
+        match (&self.path, &self.key_file) {
+            (Some(path), Some(file)) if save => load_key(path, file).unwrap_or_else(|error| {
+                log::warn!("Failed to keep the key of the clipboard history: {error}");
+                self.memory_key
+            }),
+            _ => self.memory_key,
+        }
     }
 
     fn exclusions(&self, save: bool) -> Vec<u64> {
@@ -237,11 +277,32 @@ fn marker(path: &Path) -> PathBuf {
     path.with_extension("off")
 }
 
-/// 文字列のハッシュ (FNV-1a). 版が違う実行ファイルでも, 同じ値になる.
-fn hash(text: &str) -> u64 {
-    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-    })
+/// 鍵を使った, 文字列のハッシュ (SipHash). 版が違う実行ファイルでも, 同じ値になる.
+fn hash(key: Key, text: &str) -> u64 {
+    SipHasher24::new_with_key(&key).hash(text.as_bytes())
+}
+
+/// 乱数の鍵を作ります.
+fn random_key() -> Key {
+    let mut key = Key::default();
+    // OS の乱数を使えないときは, 0 の鍵になる
+    let _ = getrandom::fill(&mut key);
+    key
+}
+
+/// 鍵を読みます. 無ければ作り, 前の鍵で作ったハッシュのファイルを消します.
+fn load_key(path: &Path, file: &Path) -> Result<Key, String> {
+    if let Some(key) = std::fs::read(file)
+        .ok()
+        .and_then(|bytes| Key::try_from(bytes).ok())
+    {
+        return Ok(key);
+    }
+    let key = random_key();
+    write(file, &key)?;
+    delete(&exclusion_file(path))?;
+    delete(&seen_file(path))?;
+    Ok(key)
 }
 
 /// 自動では取り込まない文字列のハッシュのファイル.
@@ -261,8 +322,9 @@ fn backup(path: &Path) -> PathBuf {
 
 /// 書式が壊れたファイルは, 上書きする前に, 名前を変えて残す.
 fn keep_malformed(path: &Path) -> Result<(), String> {
-    let malformed = std::fs::read_to_string(path)
-        .is_ok_and(|text| serde_json::from_str::<Vec<String>>(&text).is_err());
+    // UTF-8 でない形に壊れていても残すので, バイト列で読む
+    let malformed = std::fs::read(path)
+        .is_ok_and(|bytes| serde_json::from_slice::<Vec<String>>(&bytes).is_err());
     if malformed {
         std::fs::rename(path, backup(path)).map_err(|error| error.to_string())?;
     }

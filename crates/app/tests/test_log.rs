@@ -44,6 +44,7 @@ impl Screen {
             choose_log,
             program: None,
             mingw: None,
+            data: None,
             language: Language::default(),
         };
         let app = App::with_settings(context.clone(), settings, false).unwrap();

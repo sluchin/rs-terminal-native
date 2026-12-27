@@ -143,3 +143,53 @@ fn tells_whether_the_clipboard_has_changed() {
     assert!(history.see("d", true));
     std::fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+fn hashes_with_a_key_kept_apart() {
+    let directory = directory("key");
+    let hashes = |name: &str| {
+        let file = directory.join(name).join("paste_history.json");
+        let key = directory.join(name).join("data").join("key");
+        let mut history = PasteHistory::new(Some(file)).with_key_file(key.clone());
+        history.exclude(&["password".to_string()], true).unwrap();
+        let excluded = directory.join(name).join("paste_history.excluded");
+        #[cfg(unix)]
+        for saved in [&key, &excluded] {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(saved).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        (history, key, excluded)
+    };
+    let (mut first, key, excluded) = hashes("first");
+    let (_, _, other) = hashes("second");
+    assert_ne!(
+        std::fs::read_to_string(&excluded).unwrap(),
+        std::fs::read_to_string(other).unwrap()
+    );
+    // 鍵が無くなったら, 前の鍵のハッシュは消して, 作り直す
+    std::fs::remove_file(&key).unwrap();
+    assert!(first.see("x", true));
+    assert!(!excluded.exists());
+    // 鍵を保存できないときは, 起動している間だけの鍵を使う
+    std::fs::remove_file(&key).unwrap();
+    std::fs::create_dir(&key).unwrap();
+    first.exclude(&["y".to_string()], true).unwrap();
+    assert!(first.excluded("y", true));
+    std::fs::remove_dir(&key).unwrap();
+    first.discard_files().unwrap();
+    assert!(!key.exists());
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn keeps_a_file_which_is_not_utf8() {
+    let directory = directory("binary");
+    let file = directory.join("paste_history.json");
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(&file, [0xff, 0xfe]).unwrap();
+    PasteHistory::new(Some(file)).add("new", true).unwrap();
+    let backup = directory.join("paste_history.json.bak");
+    assert_eq!(std::fs::read(backup).unwrap(), [0xff, 0xfe]);
+    std::fs::remove_dir_all(directory).unwrap();
+}

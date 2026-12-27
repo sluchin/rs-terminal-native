@@ -89,6 +89,7 @@ fn main() -> eframe::Result {
             }
             let settings = Settings {
                 path: default_path(),
+                data: dirs::data_local_dir(),
                 shell,
                 home: dirs::home_dir(),
                 fonts: Some(fonts::load),

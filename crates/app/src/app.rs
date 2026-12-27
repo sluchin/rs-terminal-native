@@ -111,6 +111,8 @@ pub struct Settings {
     pub mingw: Option<Vec<MingwShell>>,
     /// 画面の言語.
     pub language: Language,
+    /// 利用者のデータのディレクトリ. 履歴のハッシュの鍵を置く. 無ければ, 履歴の隣に置く.
+    pub data: Option<PathBuf>,
 }
 
 /// 検索の入力欄の上の操作かどうか (端末には届けない).
@@ -252,6 +254,7 @@ impl App {
             program: None,
             mingw: None,
             language: Language::default(),
+            data: None,
         };
         Self::with_settings(context, settings, x11)
     }
@@ -304,7 +307,13 @@ impl App {
         };
         // 履歴は, 設定ファイルと同じディレクトリに置く
         let file = app.settings.path.as_deref();
-        app.history = PasteHistory::new(file.map(|p| p.with_file_name("paste_history.json")));
+        let mut history = PasteHistory::new(file.map(|p| p.with_file_name("paste_history.json")));
+        // ハッシュの鍵は, 設定と別の場所に置く
+        if let Some(data) = &app.settings.data {
+            let key = data.join("rs-terminal-native").join("paste_history.key");
+            history = history.with_key_file(key);
+        }
+        app.history = history;
         app.tabbar.language = app.settings.language;
         app.configure(config);
         let first = app
@@ -558,8 +567,9 @@ impl App {
         let deadline = self.context.input(|i| i.time) + CLIPBOARD_WAIT;
         // 読み取り中は, 重ねて頼まない. 重ねると, 2 つ目の内容が端末に貼り付く
         match &mut self.reading {
-            // 履歴への取り込みは, ほかの使い道を上書きしない
-            Some(_) if target == Target::History => {}
+            // 履歴への取り込みは, ほかの使い道を上書きしない.
+            // 記録を再開するための読み取りは, 上書きされると再開できない
+            Some(reading) if target == Target::History || reading.target == Target::Skip => {}
             Some(reading) => {
                 reading.target = target;
                 reading.deadline = deadline;
@@ -600,6 +610,11 @@ impl App {
             let expired =
                 reading.frames >= CLIPBOARD_FRAMES && ui.input(|i| i.time) > reading.deadline;
             self.reading = (!expired).then_some(reading);
+            // 除外するものが無いので, そのまま記録を再開する
+            if expired && reading.target == Target::Skip {
+                let result = self.history.set_recording(true);
+                self.update_history(result);
+            }
             return;
         };
         // 同じ描画で利用者の貼り付けも届くことがあるので, 取り除くのは 1 つだけ
@@ -614,12 +629,21 @@ impl App {
             (Target::Draft, Some(window)) => window.draft.push_str(&text),
             // 前に見た内容のままなら, 順番を変えない
             (Target::History, _)
-                if self.history.see(&text, save) && !self.history.excluded(&text, save) =>
+                // 記録を止めている間は, ハッシュも残さない
+                if self.history.recording()
+                    && self.history.see(&text, save)
+                    && !self.history.excluded(&text, save) =>
             {
                 self.record(&text);
             }
             (Target::Skip, _) => {
-                let result = self.exclude(&[text]);
+                // 除外できなければ, 再開しない
+                let result = self
+                    .exclude(&[text])
+                    .and_then(|()| self.history.set_recording(true));
+                if let Some(window) = &mut self.history_window {
+                    window.recording = result.is_ok();
+                }
                 self.update_history(result);
             }
             _ => {}
@@ -670,24 +694,38 @@ impl App {
                 self.remember(&text);
             }
             Request::Remove(texts) => {
-                let result = self
-                    .exclude(&texts)
-                    .and_then(|()| self.history.remove(&texts, save));
+                // 除外の一覧を保存できなくても, 消すのは必ず行う
+                let excluded = self.exclude(&texts);
+                let result = self.history.remove(&texts, save).and(excluded);
                 self.update_history(result);
             }
             Request::Clear => {
                 let entries = self.history.list(save);
-                let result = self.exclude(&entries).and_then(|()| self.history.clear());
+                let excluded = self.exclude(&entries);
+                let result = self.history.clear().and(excluded);
                 self.update_history(result);
             }
-            Request::Read(target) => self.read_clipboard(target),
+            Request::Read(target) => {
+                // ほかのウィンドウで保存をやめていたら, 書く前に反映する
+                if target == Target::History {
+                    self.reload();
+                }
+                self.read_clipboard(target);
+            }
             Request::Record(recording) => {
                 // 止めている間にコピーしたもの (パスワードなど) は, 再開しても取り込まない
                 if recording {
+                    // 除外できてから, 記録を再開する
                     self.read_clipboard(Target::Skip);
+                } else {
+                    if let Some(reading) = &mut self.reading {
+                        if reading.target == Target::Skip {
+                            reading.target = Target::History;
+                        }
+                    }
+                    let result = self.history.set_recording(false);
+                    self.update_history(result);
                 }
-                let result = self.history.set_recording(recording);
-                self.update_history(result);
             }
             Request::Close => self.history_window = None,
         }

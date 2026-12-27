@@ -40,6 +40,7 @@ impl Screen {
                 msystem: None,
             }]),
             language,
+            data: None,
         };
         let app = App::with_settings(context.clone(), settings, false).unwrap();
         let mut screen = Self { context, app };

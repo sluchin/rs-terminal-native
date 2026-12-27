@@ -24,6 +24,11 @@ struct Screen {
 
 impl Screen {
     fn new(name: &str, config: &str) -> Self {
+        Self::with_data(name, config, None)
+    }
+
+    /// `data` は, 一時ディレクトリの中の, データのディレクトリの名前.
+    fn with_data(name: &str, config: &str, data: Option<&str>) -> Self {
         let directory =
             std::env::temp_dir().join(format!("rstn-window-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&directory);
@@ -45,6 +50,7 @@ impl Screen {
             choose_log: |_, _| None,
             program: None,
             mingw: None,
+            data: data.map(|data| directory.join(data)),
             language: Language::default(),
         };
         let app = App::with_settings(context.clone(), settings, false).unwrap();
@@ -492,4 +498,79 @@ fn keeps_the_order_when_the_clipboard_has_not_changed() {
     back(&mut screen, "other");
     back(&mut screen, "copied");
     assert_eq!(screen.saved(), ["copied", "other", "selected"]);
+}
+
+/// 一時ファイルの場所にディレクトリを作って, 書けなくする.
+fn block(screen: &Screen, file: &str) {
+    std::fs::create_dir_all(screen.directory.join(format!("{file}.tmp"))).unwrap();
+}
+
+#[test]
+fn clears_even_when_the_exclusions_cannot_be_saved() {
+    let mut screen = Screen::new("blocked", "{}");
+    screen.open();
+    screen.clipboard("secret");
+    block(&screen, "paste_history.excluded");
+    screen.press("全履歴を消去");
+    assert!(!screen.directory.join("paste_history.json").exists());
+    assert!(!screen.app.messages().is_empty());
+}
+
+#[test]
+fn does_not_resume_recording_when_it_cannot_exclude() {
+    let mut screen = Screen::new("resume", "{}");
+    screen.open();
+    screen.clipboard("word");
+    screen.press("クリップボードを記録する");
+    block(&screen, "paste_history.excluded");
+    screen.press("クリップボードを記録する");
+    screen.clipboard("password");
+    assert!(screen.directory.join("paste_history.off").exists());
+    assert!(!screen.app.messages().is_empty());
+}
+
+#[test]
+fn resumes_recording_with_an_empty_clipboard_and_can_stop_before_that() {
+    let mut screen = Screen::new("empty", "{}");
+    screen.open();
+    screen.clipboard("word");
+    let off = screen.directory.join("paste_history.off");
+    screen.press("クリップボードを記録する");
+    // 再開を待っている間に, また止める
+    screen.press("クリップボードを記録する");
+    screen.press("クリップボードを記録する");
+    for _ in 0..40 {
+        screen.frame(Vec::new());
+    }
+    assert!(off.exists());
+    screen.press("クリップボードを記録する");
+    for _ in 0..40 {
+        screen.frame(Vec::new());
+    }
+    assert!(!off.exists());
+}
+
+#[test]
+fn leaves_no_hash_while_not_recording() {
+    let mut screen = Screen::new("nohash", "{}");
+    screen.open();
+    screen.clipboard("word");
+    screen.press("クリップボードを記録する");
+    let seen = screen.directory.join("paste_history.seen");
+    let before = std::fs::read_to_string(&seen).unwrap();
+    screen.frame(vec![Event::WindowFocused(true)]);
+    screen.settle();
+    screen.clipboard("password");
+    assert_eq!(std::fs::read_to_string(&seen).unwrap(), before);
+}
+
+#[test]
+fn keeps_the_key_in_the_data_directory() {
+    let mut screen = Screen::with_data("data", "{}", Some("data"));
+    screen.clipboard("word");
+    let key = screen
+        .directory
+        .join("data/rs-terminal-native/paste_history.key");
+    assert!(key.exists());
+    assert!(!screen.directory.join("paste_history.key").exists());
 }

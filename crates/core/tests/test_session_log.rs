@@ -85,3 +85,12 @@ fn removes_the_contents_of_control_strings() {
     out += &filter.feed("\\b\x1b_apc\x1b\\c\x1b^pm\x1b\\d\x1bXsos\x1b\\e");
     assert_eq!(out, "abcde");
 }
+
+#[test]
+fn is_interrupted_by_can_sub_and_a_new_escape() {
+    let mut filter = PlainFilter::default();
+    assert_eq!(filter.feed("\x1b_junk\x18a\x1b]t\x1ab"), "ab");
+    // ST でない ESC は, 次のシーケンスの始まり
+    assert_eq!(filter.feed("\x1b_bin\x1b[0mc"), "c");
+    assert_eq!(filter.feed("\x1bPtmux;\x1b\x1b]0;title\x07\x1b\\d"), "d");
+}

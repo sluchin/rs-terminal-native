@@ -44,6 +44,18 @@ enum State {
     Charset,
 }
 
+/// ESC の次の文字から, 状態を決めます.
+fn after_escape(c: char) -> State {
+    match c {
+        '\x1b' => State::Escape,
+        '[' => State::Csi,
+        ']' => State::Osc,
+        'P' | 'X' | '^' | '_' => State::Control,
+        '(' | ')' | '*' | '+' | '#' | '%' => State::Charset,
+        _ => State::Text,
+    }
+}
+
 /// 出力から, 制御文字とエスケープシーケンスを取り除くもの. 出力が途中で切れても, 状態を持ち越す.
 #[derive(Debug, Default)]
 pub struct PlainFilter {
@@ -55,6 +67,11 @@ impl PlainFilter {
     pub fn feed(&mut self, text: &str) -> String {
         let mut out = String::with_capacity(text.len());
         for c in text.chars() {
+            // CAN と SUB は, どのシーケンスも中断する
+            if matches!(c, '\x18' | '\x1a') {
+                self.state = State::Text;
+                continue;
+            }
             self.state = match self.state {
                 State::Text => {
                     if c == '\n' || c == '\t' || !c.is_control() {
@@ -66,13 +83,7 @@ impl PlainFilter {
                         State::Text
                     }
                 }
-                State::Escape => match c {
-                    '[' => State::Csi,
-                    ']' => State::Osc,
-                    'P' | 'X' | '^' | '_' => State::Control,
-                    '(' | ')' | '*' | '+' | '#' | '%' => State::Charset,
-                    _ => State::Text,
-                },
+                State::Escape => after_escape(c),
                 State::Csi if ('@'..='~').contains(&c) => State::Text,
                 State::Csi => State::Csi,
                 State::Osc => match c {
@@ -82,7 +93,10 @@ impl PlainFilter {
                 },
                 State::Control if c == '\x1b' => State::OscEscape,
                 State::Control => State::Control,
-                State::OscEscape | State::Charset => State::Text,
+                State::OscEscape if c == '\\' => State::Text,
+                // `ESC \` でなければ, ESC から新しいシーケンスが始まっている
+                State::OscEscape => after_escape(c),
+                State::Charset => State::Text,
             };
         }
         out
