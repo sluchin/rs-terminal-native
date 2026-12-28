@@ -252,3 +252,44 @@ fn records_the_startup_stages_on_the_way_to_the_first_output() {
     assert!(written().contains("first-frame"));
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn opens_a_link_with_ctrl_click_and_shows_it_on_hover() {
+    let context = egui::Context::default();
+    let script = "printf 'https://example.com/page'; read line";
+    let mut app = App::new(context.clone(), &sh(script), false).unwrap();
+    frames_until(&context, &mut app, |app, _| text(app).contains("page"));
+
+    // タブの列の下の, 1 行目の左端
+    let pos = pos2(3.0, HEIGHT + 5.0);
+    let run = |app: &mut App, modifiers: Modifiers, mut events: Vec<Event>| {
+        events.insert(0, Event::ModifiersChanged(modifiers));
+        let input = RawInput {
+            events,
+            ..Default::default()
+        };
+        let mut output = context.run_ui(input, |ui| {
+            app.ui(ui, &mut eframe::Frame::_new_kittest());
+        });
+        output.textures_delta.clear();
+        output.platform_output
+    };
+    run(&mut app, Modifiers::NONE, vec![Event::PointerMoved(pos)]);
+    let hovered = run(&mut app, Modifiers::NONE, Vec::new());
+    assert_ne!(hovered.cursor_icon, egui::CursorIcon::PointingHand);
+    let held = run(&mut app, Modifiers::COMMAND, Vec::new());
+    assert_eq!(held.cursor_icon, egui::CursorIcon::PointingHand);
+
+    let press = Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed: true,
+        modifiers: Modifiers::COMMAND,
+    };
+    let output = run(&mut app, Modifiers::COMMAND, vec![press]);
+    assert!(output
+        .commands
+        .contains(&OutputCommand::OpenUrl(egui::OpenUrl::new_tab(
+            "https://example.com/page"
+        ))));
+}

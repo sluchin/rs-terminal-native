@@ -14,6 +14,7 @@ use alacritty_terminal::vte::ansi::{Color, NamedColor, Processor};
 use alacritty_terminal::vte::ansi::{CursorShape as AnsiCursorShape, CursorStyle};
 
 use crate::colors::{dim, resolve, Rgb, Theme};
+use crate::link;
 use crate::mouse_report::{Format, Tracking};
 use crate::search::{self, Find, Options};
 
@@ -360,6 +361,11 @@ impl Terminal {
             Side::Left
         };
         (Point::new(Line(line), Column(position.col)), side)
+    }
+
+    /// 画面の位置にある, http と https のリンクの URL. 無ければ [`None`].
+    pub fn link_at(&self, position: Position) -> Option<String> {
+        link::at(&self.term, self.point(position).0)
     }
 
     /// 文字を選び始めます. 選んでいた範囲は, 解除します.

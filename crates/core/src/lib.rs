@@ -10,6 +10,8 @@ pub mod keys;
 /// 画面の言語を決めます.
 pub mod language;
 pub mod layout;
+/// 画面の中のリンクを調べるモジュール.
+mod link;
 /// マウスの操作を, プログラムへ知らせる形にするモジュール.
 pub mod mouse_report;
 /// 貼り付ける文字列を, 端末へ送る形にするモジュール.

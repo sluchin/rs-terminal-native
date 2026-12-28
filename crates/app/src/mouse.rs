@@ -1,6 +1,7 @@
 //! マウスの操作を, 文字を選ぶ操作か, プログラムへの通知にします.
 //!
 //! プログラムがマウスの操作を要求している間は, 通知する. Shift を押すと, 文字を選ぶ.
+//! リンクの上の Ctrl+クリック (macOS は Cmd+クリック) は, どちらでもリンクを開く.
 
 use eframe::egui::{Event, Modifiers, PointerButton, Pos2, Rect, Vec2};
 use rs_terminal_native_core::keys::Mods;
@@ -25,7 +26,7 @@ pub struct Grid {
 
 impl Grid {
     /// 画面の点に, 一番近い文字の位置.
-    fn position(&self, pos: Pos2) -> Position {
+    pub fn position(&self, pos: Pos2) -> Position {
         let cols = f32::from(self.size.cols);
         let x = ((pos.x - self.area.left()) / self.cell.x).clamp(0.0, cols - 0.01);
         let rows = f32::from(self.size.rows);
@@ -53,6 +54,8 @@ pub enum Action {
     Paste,
     /// プログラムへ送る.
     Report(String),
+    /// リンクを既定のブラウザーで開く.
+    Open(String),
 }
 
 /// マウスの状態.
@@ -89,6 +92,7 @@ impl Mouse {
     /// * `grid` - 端末を表示している場所.
     /// * `modifiers` - 押している修飾キー.
     /// * `modes` - 端末の状態.
+    /// * `link` - 指定した位置にあるリンクの URL を返す関数.
     pub fn translate(
         &mut self,
         events: &[Event],
@@ -96,9 +100,13 @@ impl Mouse {
         grid: Grid,
         modifiers: Modifiers,
         modes: Modes,
+        link: &dyn Fn(Position) -> Option<String>,
     ) -> Vec<Action> {
         let mut actions = Vec::new();
         for event in events {
+            if self.open(event, time, grid, link, &mut actions) {
+                continue;
+            }
             if self.report(event, grid, modifiers, modes, &mut actions) {
                 continue;
             }
@@ -159,6 +167,38 @@ impl Mouse {
             }
         }
         actions
+    }
+
+    /// リンクの上の Ctrl+クリックを処理します. 処理したら `true`.
+    fn open(
+        &mut self,
+        event: &Event,
+        time: f64,
+        grid: Grid,
+        link: &dyn Fn(Position) -> Option<String>,
+        actions: &mut Vec<Action>,
+    ) -> bool {
+        let Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers,
+        } = event
+        else {
+            return false;
+        };
+        if !modifiers.command || !grid.area.contains(*pos) {
+            return false;
+        }
+        let position = grid.position(*pos);
+        let Some(url) = link(position) else {
+            return false;
+        };
+        // 続けて押しても, 1 回だけ開く
+        if self.unit(position, time) == Unit::Char {
+            actions.push(Action::Open(url));
+        }
+        true
     }
 
     /// プログラムへ通知する出来事を処理します. 処理したら `true`.

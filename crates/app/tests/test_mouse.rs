@@ -13,7 +13,19 @@ fn grid() -> Grid {
 
 /// マウスを要求していない端末で, 操作する.
 fn select(mouse: &mut Mouse, events: &[Event], time: f64) -> Vec<Action> {
-    mouse.translate(events, time, grid(), Modifiers::NONE, Modes::default())
+    mouse.translate(
+        events,
+        time,
+        grid(),
+        Modifiers::NONE,
+        Modes::default(),
+        &none,
+    )
+}
+
+/// リンクの無い画面.
+fn none(_: Position) -> Option<String> {
+    None
 }
 
 fn button(pos: Pos2, pressed: bool, modifiers: Modifiers) -> Event {
@@ -108,7 +120,7 @@ fn press(pos: Pos2, button: PointerButton, pressed: bool) -> Event {
 
 fn reports(mouse: &mut Mouse, events: &[Event], tracking: Tracking) -> Vec<String> {
     mouse
-        .translate(events, 1.0, grid(), Modifiers::NONE, modes(tracking))
+        .translate(events, 1.0, grid(), Modifiers::NONE, modes(tracking), &none)
         .into_iter()
         .map(|action| match action {
             Action::Report(data) => data,
@@ -167,7 +179,14 @@ fn stops_reporting_and_selects_with_shift() {
     let up = [press(pos2(0.0, 0.0), PointerButton::Primary, false)];
     assert!(select(&mut mouse, &up, 2.0).is_empty());
     let down = [button(pos2(0.0, 0.0), true, Modifiers::SHIFT)];
-    let actions = mouse.translate(&down, 9.0, grid(), Modifiers::SHIFT, modes(Tracking::Click));
+    let actions = mouse.translate(
+        &down,
+        9.0,
+        grid(),
+        Modifiers::SHIFT,
+        modes(Tracking::Click),
+        &none,
+    );
     assert_eq!(actions, [Action::Extend(at(0, 0, false))]);
 }
 
@@ -217,6 +236,58 @@ fn pastes_with_the_right_button_without_reporting_it() {
         mouse: Some(Tracking::Click),
         ..Modes::default()
     };
-    let actions = mouse.translate(&click, 2.0, grid(), Modifiers::NONE, wanted);
+    let actions = mouse.translate(&click, 2.0, grid(), Modifiers::NONE, wanted, &none);
     assert_eq!(actions, [Action::Paste]);
+}
+
+#[test]
+fn opens_a_link_with_ctrl_click_only() {
+    let mut mouse = Mouse::default();
+    // 1 行目だけにリンクがある
+    let link = |position: Position| (position.row == 0).then(|| "https://a.example".to_string());
+    let open = Action::Open("https://a.example".to_string());
+    let wanted = modes(Tracking::Click);
+    let mut run = |pos, pressed, modifiers, time, modes| {
+        let events = [button(pos, pressed, modifiers)];
+        mouse.translate(&events, time, grid(), modifiers, modes, &link)
+    };
+    let top = pos2(0.0, 0.0);
+    // 続けて押しても 1 回だけ開き, 放しても何もしない. マウスを要求するプログラムにも, 渡さない
+    assert_eq!(
+        run(top, true, Modifiers::COMMAND, 1.0, wanted),
+        std::slice::from_ref(&open)
+    );
+    assert!(run(top, false, Modifiers::COMMAND, 1.0, wanted).is_empty());
+    assert!(run(top, true, Modifiers::COMMAND, 1.1, wanted).is_empty());
+    assert!(run(top, false, Modifiers::COMMAND, 1.1, wanted).is_empty());
+    assert_eq!(
+        run(top, true, Modifiers::COMMAND, 5.0, Modes::default()),
+        [open]
+    );
+    // Ctrl を押さないクリックは, 文字を選ぶ
+    assert_eq!(
+        run(top, true, Modifiers::NONE, 9.0, Modes::default()),
+        [Action::Start(at(0, 0, false), Unit::Char)]
+    );
+    run(top, false, Modifiers::NONE, 9.0, Modes::default());
+    // リンクの無い所と, 範囲の外では, 開かない
+    assert_eq!(
+        run(
+            pos2(0.0, 25.0),
+            true,
+            Modifiers::COMMAND,
+            15.0,
+            Modes::default()
+        ),
+        [Action::Start(at(1, 0, false), Unit::Char)]
+    );
+    run(top, false, Modifiers::NONE, 15.0, Modes::default());
+    assert!(run(
+        pos2(500.0, 0.0),
+        true,
+        Modifiers::COMMAND,
+        20.0,
+        Modes::default()
+    )
+    .is_empty());
 }

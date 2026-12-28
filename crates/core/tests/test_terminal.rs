@@ -312,3 +312,54 @@ fn ends_a_synchronized_update_that_is_never_closed() {
     terminal.advance(b"e");
     assert_eq!(text(&terminal), "abcde");
 }
+
+#[test]
+fn finds_http_links_on_the_screen() {
+    let mut terminal = Terminal::new(Size { cols: 20, rows: 6 });
+    // 2 行に折り返す URL, 括弧と句点で区切る URL, OSC 8, 全角を含む URL
+    terminal.advance(b"see https://example.com/long/path?q=1.\r\n");
+    terminal.advance(b"(HTTP://a.b) http://\r\n");
+    terminal.advance(b"\x1b]8;;https://osc.example\x07here\x1b]8;;\x07 ");
+    terminal.advance(b"\x1b]8;;file:///etc/passwd\x07http://x\x1b]8;;\x07\r\n");
+    terminal.advance("http://a/漢字".as_bytes());
+    let link = |row, col| {
+        terminal.link_at(Position {
+            row,
+            col,
+            right: false,
+        })
+    };
+    let long = Some("https://example.com/long/path?q=1".to_string());
+    assert_eq!(link(0, 4), long);
+    assert_eq!(link(1, 0), long);
+    assert_eq!(link(0, 3), None);
+    // 末尾の句点
+    assert_eq!(link(1, 17), None);
+    assert_eq!(link(2, 1), Some("HTTP://a.b".to_string()));
+    assert_eq!(link(2, 0), None);
+    assert_eq!(link(2, 11), None);
+    // 中身の無い URL
+    assert_eq!(link(2, 14), None);
+    assert_eq!(link(3, 0), Some("https://osc.example".to_string()));
+    // OSC 8 の行き先が http でなければ, 文字が URL でも開かない
+    assert_eq!(link(3, 6), None);
+    assert_eq!(link(4, 10), Some("http://a/漢字".to_string()));
+}
+
+#[test]
+fn joins_only_a_limited_number_of_wrapped_lines() {
+    let mut terminal = Terminal::new(Size { cols: 10, rows: 3 });
+    terminal.advance(format!("http://{}", "a".repeat(2500)).as_bytes());
+    let link = |terminal: &Terminal| {
+        terminal.link_at(Position {
+            row: 0,
+            col: 0,
+            right: false,
+        })
+    };
+    // 前にたどる上限を超えると, 始まりが見つからない
+    assert_eq!(link(&terminal), None);
+    terminal.scroll(Scroll::Lines(1000));
+    // 後ろにたどる上限で切れる (1 行目と, 続く 100 行)
+    assert_eq!(link(&terminal).map(|url| url.len()), Some(1010));
+}

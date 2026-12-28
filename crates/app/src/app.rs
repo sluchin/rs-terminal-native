@@ -183,6 +183,7 @@ impl Pane {
             Action::Extend(position) => self.session.terminal().extend_selection(position),
             Action::Scroll(scroll) => self.session.terminal().scroll(scroll),
             Action::Paste => context.send_viewport_cmd(egui::ViewportCommand::RequestPaste),
+            Action::Open(url) => context.open_url(egui::OpenUrl::new_tab(url)),
             Action::Finish => {
                 // X11 と Wayland では, 中クリックで貼り付けられるようになる
                 let text = self.session.terminal().selected_text()?;
@@ -1150,7 +1151,12 @@ impl eframe::App for App {
                     cell,
                     size,
                 };
-                for action in pane.mouse.translate(&routed, time, grid, modifiers, modes) {
+                let mouse_actions =
+                    pane.mouse
+                        .translate(&routed, time, grid, modifiers, modes, &|position| {
+                            pane.session.terminal().link_at(position)
+                        });
+                for action in mouse_actions {
                     let selected = pane.act(ui.ctx(), action);
                     if let Some(text) = selected.filter(|_| self.config.copy_on_select) {
                         ui.ctx().copy_text(text.clone());
@@ -1205,6 +1211,22 @@ impl eframe::App for App {
                     font_size,
                 };
                 view::draw(ui, rect, &screen, &pane.input.preedit, focus);
+                // 文字と行き先が違うことがある (OSC 8) ので, 乗せているあいだ, 行き先を出す
+                let over = pointer.filter(|pos| rect.contains(*pos) && !pane.mouse.dragging());
+                let url = over.and_then(|pos| pane.session.terminal().link_at(grid.position(pos)));
+                if let Some(url) = url {
+                    if modifiers.command {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    egui::Tooltip::always_open(
+                        ui.ctx().clone(),
+                        ui.layer_id(),
+                        egui::Id::unique(("link", id)),
+                        egui::PopupAnchor::Pointer,
+                    )
+                    .gap(12.0)
+                    .show(|ui| ui.label(url));
+                }
                 let mut terminal = pane.session.terminal();
                 pane.search.show(ui, id, rect, &mut terminal);
                 drop(terminal);
