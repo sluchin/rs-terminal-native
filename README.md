@@ -25,6 +25,22 @@ WebView を使わず、Rust だけで描画するクロスプラットフォー�
 - コード署名をしていません。Windows は SmartScreen の画面で「詳細情報」から「実行」を選びます。macOS は一度開こうとしたあと、「システム設定」の「プライバシーとセキュリティ」で「このまま開く」を選びます。
 - macOS では、シェルをログインシェル (`-l`) で起動します。Finder から起動しても `PATH` が設定されます。設定の `shellArgs` を書くと、`-l` の代わりにその引数を渡します。
 
+## 更新
+
+起動したときと 1 時間ごとに、新しいリリースがあるかを GitHub に問い合わせ、あれば画面の上に知らせます。
+
+| 入れ方 | 更新の方法 |
+|:---|:---|
+| `.deb`、`.rpm` | 「更新する」でダウンロードし、終了するときに入れ替える。管理者のパスワードを聞く (`pkexec` が無いときは、リリースページを開くだけ) |
+| `.AppImage` | 「更新する」でダウンロードし、終了するときにファイルを置き換える |
+| Windows、macOS、自分でビルドしたもの | 「リリースページを開く」から、手で入れ直す |
+
+- 入れ替えに失敗したときやパスワードの入力をやめたときは、元の版のまま残り、次の起動でまた知らせます。
+- 「閉じる」を押すと、その版は知らせません。「更新する」を押した後の「閉じる」は、知らせを消すだけです。
+- 問い合わせを止めるときは、設定の `checkForUpdates` を `false` にします。
+
+仕組みとリリースの手順は [docs/release.md](docs/release.md) にあります。
+
 ## クリップボードの履歴
 
 `Ctrl+Shift+H` (macOS は `Cmd+Shift+H`)、「≡」のメニューで、別のウィンドウに開きます。閉じるまで出たままになります。
@@ -137,6 +153,7 @@ Windows では、タブか「+」の右クリックのメニューに、「`cmd.
 | `rightClickPaste` | 右クリックで貼り付ける。プログラムがマウスを使っていても、右ボタンは渡さない | `true` |
 | `savePasteHistory` | クリップボードの履歴を `paste_history.json` に保存する | `true` |
 | `pasteHistoryDefaults` | クリップボードの履歴に、いつも出す定型の文字列 (例: `["git status"]`) | `[]` |
+| `checkForUpdates` | 新しいリリースがあるかを GitHub に問い合わせて、知らせる | `true` |
 | `keybindings` | キーの割り当て。項目は `newTab`、`closePane`、`splitRow`、`splitColumn`、`nextTab`、`prevTab`、`moveTabNext`、`moveTabPrev`、`find`、`copy`、`paste`、`pasteHistory`、`selectAll` (空の文字列で外す) | 上の表 |
 
 `shell`、`shellArgs`、`cwd` は、次に開くタブと分割から使います。`logAppend`、`logPlain`、`logTimestamp` は、次に始める記録から使います。
@@ -146,7 +163,7 @@ Windows では、タブか「+」の右クリックのメニューに、「`cmd.
 - 修飾キーは `Mod` (Ctrl か Cmd)、`Ctrl`、`Cmd`、`Alt`、`Shift` です。`Mod`、`Ctrl`、`Cmd`、`Alt` のどれかが必要です。
 - キーは、英字、数字、`F1` から `F12`、`PageUp`、`PageDown`、`Home`、`End`、`Tab`、`Enter`、`Space`、`Backspace`、`Delete`、`Insert`、`Up`、`Down`、`Left`、`Right` です。
 
-`rs-terminal` との違い: 色は 16 進の形だけです。`imeWorkaround` と `checkForUpdates` はありません。
+`rs-terminal` との違い: 色は 16 進の形だけです。`imeWorkaround` はありません。
 
 ## 実行
 

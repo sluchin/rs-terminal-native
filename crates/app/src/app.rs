@@ -29,6 +29,7 @@ use crate::notice;
 use crate::panes::{self, Divider};
 use crate::searchbar::{self, SearchBar};
 use crate::tabbar::{self, Shortcuts, TabAction, TabBar, TabItem};
+use crate::update::Updates;
 use crate::view;
 use crate::window_frame;
 
@@ -230,6 +231,8 @@ pub struct App {
     reading: Option<Reading>,
     /// 履歴を保存できなかった理由.
     history_error: Option<String>,
+    /// 新しいリリースの知らせ. 調べないときは [`None`].
+    updates: Option<Updates>,
 }
 
 impl App {
@@ -304,6 +307,7 @@ impl App {
             history_window: None,
             reading: None,
             history_error: None,
+            updates: None,
         };
         // 履歴は, 設定ファイルと同じディレクトリに置く
         let file = app.settings.path.as_deref();
@@ -326,6 +330,12 @@ impl App {
     /// 画面を描いたことと, シェルの最初の出力を, 起動の記録に書きます.
     pub fn record_startup_to(&mut self, log: StartupLog) {
         self.startup = Some(log);
+    }
+
+    /// 新しいリリースを調べて, 画面の上に知らせます. 設定の `checkForUpdates` で止められます.
+    pub fn use_updates(&mut self, updates: Updates) {
+        updates.enable(self.config.check_for_updates);
+        self.updates = Some(updates);
     }
 
     /// 描画のたびに, 起動の記録を進める. 出力を記録したら終える.
@@ -382,6 +392,9 @@ impl App {
             select_all: shown(&config.keybindings.select_all),
         };
         self.config_errors = errors;
+        if let Some(updates) = &self.updates {
+            updates.enable(config.check_for_updates);
+        }
         // 保存しない設定なら, パスワードなどが残らないように, すぐに消す
         if !config.save_paste_history {
             let result = self.history.discard_files();
@@ -964,6 +977,8 @@ impl eframe::App for App {
         self.poll_panes();
         let area = ui.max_rect();
         let (bar, rest) = area.split_top_bottom_at_y(area.top() + tabbar::HEIGHT);
+        let height = self.updates.as_ref().map_or(0.0, Updates::height);
+        let (update_band, rest) = rest.split_top_bottom_at_y(rest.top() + height);
         let mut messages = self.messages();
         if messages == self.dismissed {
             messages.clear();
@@ -1026,6 +1041,9 @@ impl eframe::App for App {
         }
         if self.tabbar.take_window_request() {
             self.open_window();
+        }
+        if let Some(updates) = &self.updates {
+            updates.show(ui, update_band, self.settings.language);
         }
         if notice::show(ui, band, &messages) {
             self.dismissed = messages;

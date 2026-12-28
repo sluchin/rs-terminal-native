@@ -13,6 +13,7 @@ on:
       - crates/app/Cargo.toml
       - crates/app/icons/**
       - crates/app/linux/**
+      - scripts/latest-json.sh
   workflow_dispatch:
 
 env:
@@ -38,6 +39,16 @@ jobs:
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
           if [ "v$version" != "$GITHUB_REF_NAME" ]; then
             echo "::error::tag $GITHUB_REF_NAME does not match version $version"
+            exit 1
+          fi
+
+      # 公開鍵が無いと, 更新を受け取れないアプリを配ることになる
+      - name: Check the public key
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          if [ ! -s crates/app/updater.pub ]; then
+            echo "::error::crates/app/updater.pub is empty"
             exit 1
           fi
 
@@ -138,13 +149,28 @@ jobs:
     needs: package
     if: github.ref_type == 'tag'
     runs-on: ubuntu-26.04
+    # 署名の鍵は, Environment の release に置く
+    environment: release
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
+
       - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
+
+      - name: Sign the packages and create latest.json
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "::error::TAURI_SIGNING_PRIVATE_KEY is not set"
+            exit 1
+          fi
+          scripts/latest-json.sh dist "${GITHUB_REF_NAME#v}" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME"
 
       - name: Create the draft release
         env:

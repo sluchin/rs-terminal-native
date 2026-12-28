@@ -1,14 +1,18 @@
 //! rs-terminal-native の起動.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::time::Duration;
+
 use eframe::egui;
 use rs_pty::shell::detect_mingw_shells;
 use rs_terminal_native::app::{App, Settings, NEW_WINDOW, TITLE};
+use rs_terminal_native::update::{PendingUpdate, Source, Updates};
 use rs_terminal_native::{fonts, view};
 use rs_terminal_native_core::config::default_path;
 use rs_terminal_native_core::language::Language;
 use rs_terminal_native_core::session::{login_shell, macos_shell};
 use rs_terminal_native_core::startup::{self, StartupLog};
+use rs_terminal_native_core::update::{self, Kind, Version};
 
 // OS の保存の画面を出すので, cargo test では確かめられない.
 #[cfg(not(tarpaulin_include))]
@@ -30,6 +34,17 @@ fn use_system_messages() {
         libc::setlocale(libc::LC_CTYPE, c"".as_ptr());
         libc::setlocale(libc::LC_MESSAGES, c"".as_ptr());
     }
+}
+
+// 動いているアプリの入れ方. Windows と macOS では入れ替えず, リリースのページだけを案内する.
+#[cfg(not(tarpaulin_include))]
+fn installed_kind() -> Option<Kind> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let program = std::env::current_exe().ok()?;
+    let get = |name: &str| std::env::var_os(name).map(Into::into);
+    Kind::detect(&program, get, &update::run)
 }
 
 // ウィンドウを開いてイベントループを回すだけなので, cargo test では確かめられない.
@@ -75,7 +90,9 @@ fn main() -> eframe::Result {
             viewport
         }));
     }
-    eframe::run_native(
+    let pending = PendingUpdate::default();
+    let downloaded = pending.clone();
+    let result = eframe::run_native(
         TITLE,
         options,
         Box::new(move |creation| {
@@ -107,7 +124,20 @@ fn main() -> eframe::Result {
                 app.use_own_frame();
             }
             app.record_startup_to(startup);
+            let source = Source {
+                manifest: update::MANIFEST.to_string(),
+                key: include_str!("../updater.pub").to_string(),
+                current: Version::parse(env!("CARGO_PKG_VERSION")),
+                kind: installed_kind,
+                dismissed: dirs::data_local_dir()
+                    .map(|directory| directory.join(TITLE).join("update_dismissed")),
+                interval: Duration::from_secs(60 * 60),
+            };
+            app.use_updates(Updates::new(creation.egui_ctx.clone(), source, downloaded));
             Ok(Box::new(app))
         }),
-    )
+    );
+    // ウィンドウを閉じてシェルを終えた後に, 入れ替える
+    pending.install(std::env::current_exe().ok(), &update::run);
+    result
 }

@@ -121,6 +121,8 @@ rs-terminal-native/
 - [ ] インストーラ: `deb`、`rpm`、AppImage、NSIS、`msi`、`dmg` で入れて起動でき、アプリの一覧とタスクバーにアイコンが出る。アンインストールできる。
 - [ ] macOS: Finder から起動して、`PATH` が設定され、日本語を表示と入力できる。
 - [ ] AppImage: 「新しいウィンドウ」で開いたウィンドウが、元のウィンドウを閉じても動く。
+- [ ] 自動更新: `deb` と `rpm` で、終了するときにパスワードの画面が出て、入れ替わる。やめたときは、元の版が残る。
+- [ ] 自動更新: Windows と macOS で、「リリースページを開く」がブラウザーを開く。
 - [ ] 起動してすぐにウィンドウが表示される (OS の全フォントの読み込みに 4 から 16 秒かかることがあったので、Linux では設定のフォントだけを読むようにした。再起動の直後の確認はまだ)。
 
 ## 段階 2: タブと分割
@@ -133,7 +135,7 @@ rs-terminal-native/
 
 ## 段階 3: rs-terminal と同じ機能
 
-- [x] 設定ファイル `config.json` (項目は rs-terminal と同じ。`imeWorkaround` と `checkForUpdates` は無し。色は 16 進だけ) と、フォーカス時の読み直し
+- [x] 設定ファイル `config.json` (項目は rs-terminal と同じ。`imeWorkaround` は無し。色は 16 進だけ) と、フォーカス時の読み直し
 - [x] キー割り当ての変更
 - [x] 画面内の検索 (大文字と小文字の区別、正規表現)
 - [x] セッションログの記録 (追記、制御文字の除去、時刻)
@@ -153,6 +155,8 @@ rs-terminal-native/
 - [ ] タグの push で 3 OS 向けにビルドし、GitHub Releases に置く
 - [x] インストーラ: msi、NSIS、dmg、deb、AppImage、rpm と、Windows のポータブル版 (CI で作成を確認。インストールの確認は「実機で試すこと」)
   - `cargo-packager` が対応しない形式は、別の道具を使う
+- [x] 自動更新 (Linux の `deb`、`rpm`、AppImage。Windows と macOS は、リリースページを開くだけ)
+- [x] 自動更新: 署名の鍵を作り、`crates/app/updater.pub` と GitHub の Environment に登録する (手順は `docs/release.md`)
 - [x] README と設定の説明
 
 ## 後で決めること

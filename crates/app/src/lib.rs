@@ -22,6 +22,8 @@ pub mod panes;
 pub mod searchbar;
 /// タブの列と, 「≡」のメニューのモジュール.
 pub mod tabbar;
+/// 新しいリリースを知らせるモジュール.
+pub mod update;
 /// 端末の画面を描くモジュール.
 pub mod view;
 pub mod window_frame;

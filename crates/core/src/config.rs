@@ -106,6 +106,8 @@ pub struct Config {
     pub save_paste_history: bool,
     /// クリップボードの履歴に, いつも出す定型の文字列.
     pub paste_history_defaults: Vec<String>,
+    /// 新しいリリースがあるかを GitHub に問い合わせて, 知らせる.
+    pub check_for_updates: bool,
     /// キーの割り当て.
     pub keybindings: Keybindings,
 }
@@ -128,6 +130,7 @@ impl Default for Config {
             right_click_paste: true,
             save_paste_history: true,
             paste_history_defaults: Vec::new(),
+            check_for_updates: true,
             keybindings: Keybindings::default(),
         }
     }

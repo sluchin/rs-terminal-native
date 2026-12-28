@@ -26,3 +26,5 @@ pub mod session_log;
 pub mod startup;
 /// 端末の状態 (画面の文字とカーソル) を持つモジュール.
 pub mod terminal;
+/// 新しいリリースを調べて, 入れ替えるモジュール.
+pub mod update;
