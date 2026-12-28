@@ -44,7 +44,10 @@ impl Screen {
             choose_log,
             program: None,
             mingw: None,
+            powershell: Vec::new(),
             data: None,
+            first_shell: None,
+            run_as_admin: |_, _| Err("unused".to_string()),
             language: Language::default(),
         };
         let app = App::with_settings(context.clone(), settings, false).unwrap();

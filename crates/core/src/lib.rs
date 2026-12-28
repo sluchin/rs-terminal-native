@@ -16,6 +16,8 @@ pub mod mouse_report;
 pub mod paste;
 /// クリップボードの履歴を保存するモジュール.
 pub mod paste_history;
+/// Windows の PowerShell を探すモジュール.
+pub mod powershell;
 /// 画面と履歴の中の文字列を探すモジュール.
 pub mod search;
 /// シェルを起動して, その出力を端末の状態に反映するモジュール.

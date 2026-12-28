@@ -48,7 +48,10 @@ impl Directory {
             choose_log: |_, _| None,
             program: None,
             mingw: None,
+            powershell: Vec::new(),
             data: None,
+            first_shell: None,
+            run_as_admin: |_, _| Err("unused".to_string()),
             language: Language::default(),
         }
     }

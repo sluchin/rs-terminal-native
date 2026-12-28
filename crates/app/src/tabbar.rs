@@ -138,10 +138,21 @@ pub struct TabBar {
     window_requested: bool,
     /// 右クリックのメニューで, 新しいタブに選んだシェル.
     shell_requested: Option<String>,
+    /// 右クリックのメニューで, 管理者のウィンドウに選んだシェル.
+    admin_requested: Option<String>,
     /// 「≡」のメニューで, 「〜について」を選んだか.
     about_requested: bool,
     /// 「≡」のメニューで, クリップボードの履歴を選んだか.
     history_requested: bool,
+}
+
+/// 右クリックのメニューで選べるシェル.
+#[derive(Debug, Clone, Default)]
+pub struct ShellMenu {
+    /// 新しいタブで開けるシェル. 空なら, メニューを出さない.
+    pub tabs: Vec<ShellChoice>,
+    /// 管理者のウィンドウで開けるシェル.
+    pub admin: Vec<ShellChoice>,
 }
 
 impl TabBar {
@@ -170,6 +181,11 @@ impl TabBar {
         self.shell_requested.take()
     }
 
+    /// 管理者のウィンドウで開くシェルが選ばれていたら返して, 忘れます.
+    pub fn take_admin_request(&mut self) -> Option<String> {
+        self.admin_requested.take()
+    }
+
     /// クリップボードの履歴が選ばれていたら `true` を返して, 忘れます.
     pub fn take_history_request(&mut self) -> bool {
         std::mem::take(&mut self.history_requested)
@@ -189,7 +205,7 @@ impl TabBar {
     /// * `items` - 並べた順のタブ.
     /// * `active` - 選んでいるタブの番号.
     /// * `logging` - 選んでいる画面の出力を記録中か.
-    /// * `shells` - 新しいタブで選べるシェル. 空なら, 出さない.
+    /// * `shells` - 右クリックのメニューで選べるシェル. 空なら, 出さない.
     pub fn show(
         &mut self,
         ui: &mut Ui,
@@ -197,7 +213,7 @@ impl TabBar {
         items: &[TabItem],
         active: u64,
         logging: bool,
-        shells: &[ShellChoice],
+        shells: &ShellMenu,
     ) -> Vec<Command> {
         let language = self.language;
         let mut commands = Vec::new();
@@ -353,7 +369,7 @@ impl TabBar {
         if response.clicked() {
             commands.push(Command::NewTab);
         }
-        if !shells.is_empty() {
+        if !shells.tabs.is_empty() {
             response.context_menu(|ui| self.shell_items(ui, shells));
         }
         let menu = Rect::from_min_size(pos2(used.right() - HEIGHT, bar.top()), square);
@@ -393,9 +409,9 @@ impl TabBar {
         commands
     }
 
-    /// 右クリックのメニューに, シェルを選んで新しいタブを開く項目を出す.
-    fn shell_items(&mut self, ui: &mut Ui, shells: &[ShellChoice]) {
-        for shell in shells {
+    /// 右クリックのメニューに, シェルを選んで新しいタブを開く項目と, 管理者のウィンドウを開く項目を出す.
+    fn shell_items(&mut self, ui: &mut Ui, shells: &ShellMenu) {
+        for shell in &shells.tabs {
             if ui
                 .button(self.language.pick(
                     format!("{} で新しいタブ", shell.label),
@@ -404,6 +420,20 @@ impl TabBar {
                 .clicked()
             {
                 self.shell_requested = Some(shell.value.clone());
+            }
+        }
+        if !shells.admin.is_empty() {
+            ui.separator();
+        }
+        for shell in &shells.admin {
+            if ui
+                .button(self.language.pick(
+                    format!("管理者として {} を開く", shell.label),
+                    format!("Open {} as administrator", shell.label),
+                ))
+                .clicked()
+            {
+                self.admin_requested = Some(shell.value.clone());
             }
         }
     }

@@ -103,7 +103,11 @@ macOS は、Ctrl の代わりに Cmd でも操作できます。割り当ては�
 
 「≡」の「新しいウィンドウ」で、もう 1 つウィンドウを開きます。別のプロセスなので、タブ、端末、ログは、ウィンドウごとに独立します。
 
-Windows では、タブか「+」の右クリックのメニューに、「`cmd.exe` で新しいタブ」と、見つかった MinGW 系のシェル (Git Bash、MSYS2、MSYS2 MinGW64、MSYS2 UCRT64、MinGW) の項目が出ます。選んだシェルには、設定の `shellArgs` を渡しません。「+」や分割は、設定の `shell` で開きます。
+Windows では、タブか「+」の右クリックのメニューに、「`cmd.exe` で新しいタブ」と、見つかった PowerShell (Windows PowerShell、PowerShell 7) と MinGW 系のシェル (Git Bash、MSYS2、MSYS2 MinGW64、MSYS2 UCRT64、MinGW) の項目が出ます。選んだシェルには、設定の `shellArgs` を渡しません。「+」や分割は、設定の `shell` で開きます。
+
+`cmd.exe` と PowerShell は、「管理者として ... を開く」も選べます。管理者のプログラムはこのウィンドウの中では動かせないので、確認の画面 (UAC) の後に、管理者の新しいウィンドウで開きます。
+
+いつも PowerShell で開くときは、設定の `shell` を `powershell.exe` か `pwsh.exe` にします。
 
 設定の `shell` には、次の名前も書けます。見つかった `bash` を、ログインシェル (`--login -i`) で起動します。
 

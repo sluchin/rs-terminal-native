@@ -3222,6 +3222,7 @@ dependencies = [
  "rs-terminal-native-core",
  "serde_json",
  "sys-locale",
+ "windows-sys 0.61.2",
  "winit",
 ]
 

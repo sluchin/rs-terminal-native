@@ -7,7 +7,7 @@ use std::sync::mpsc::{channel, Receiver, TryRecvError};
 
 use eframe::egui::{self, Color32, CursorIcon, Event, Id, Pos2, Rect, Sense, StrokeKind};
 use rs_pty::error::PtyError;
-use rs_pty::shell::{choices, MingwShell, Shell};
+use rs_pty::shell::{choices, MingwShell, Shell, ShellChoice};
 use rs_terminal_native_core::colors::Theme;
 use rs_terminal_native_core::config::{self, Config};
 use rs_terminal_native_core::language::Language;
@@ -20,6 +20,7 @@ use rs_terminal_native_core::startup::StartupLog;
 use rs_terminal_native_core::terminal::{Scroll, Size};
 
 use crate::about;
+use crate::elevate::{self, Elevated, RunAsAdmin};
 use crate::fonts;
 use crate::history::{self, HistoryWindow, Request, Target};
 use crate::input::Input;
@@ -28,7 +29,7 @@ use crate::mouse::{Action, Grid, Mouse, AUTO_SCROLL_INTERVAL};
 use crate::notice;
 use crate::panes::{self, Divider};
 use crate::searchbar::{self, SearchBar};
-use crate::tabbar::{self, Shortcuts, TabAction, TabBar, TabItem};
+use crate::tabbar::{self, ShellMenu, Shortcuts, TabAction, TabBar, TabItem};
 use crate::update::Updates;
 use crate::view;
 use crate::window_frame;
@@ -92,6 +93,8 @@ pub type ChooseLog = fn(String, Option<PathBuf>) -> Option<PathBuf>;
 
 /// 新しいウィンドウとして起動するときの引数.
 pub const NEW_WINDOW: &str = "--new-window";
+/// 最初のタブのシェルを渡す引数. この後に, シェルを置く.
+pub const SHELL: &str = "--shell";
 
 /// アプリケーションを動かす環境.
 #[derive(Debug, Clone)]
@@ -110,6 +113,12 @@ pub struct Settings {
     pub program: Option<PathBuf>,
     /// 見つかった MinGW 系の `bash`. Windows 以外では [`None`] (シェルを選ぶ項目を出さない).
     pub mingw: Option<Vec<MingwShell>>,
+    /// 見つかった PowerShell. シェルを選ぶ項目の, `cmd.exe` の次に出す.
+    pub powershell: Vec<ShellChoice>,
+    /// 最初のタブで使うシェル (管理者のウィンドウで選んだもの). 設定の引数は渡さない.
+    pub first_shell: Option<String>,
+    /// 管理者としてプログラムを起動する関数.
+    pub run_as_admin: RunAsAdmin,
     /// 画面の言語.
     pub language: Language,
     /// 利用者のデータのディレクトリ. 履歴のハッシュの鍵を置く. 無ければ, 履歴の隣に置く.
@@ -256,6 +265,9 @@ impl App {
             choose_log: |_, _| None,
             program: None,
             mingw: None,
+            powershell: Vec::new(),
+            first_shell: None,
+            run_as_admin: elevate::run_as_admin,
             language: Language::default(),
             data: None,
         };
@@ -320,6 +332,7 @@ impl App {
         app.history = history;
         app.tabbar.language = app.settings.language;
         app.configure(config);
+        app.chosen_shell = app.settings.first_shell.clone();
         let first = app
             .spawn()
             .map_err(|error| app.settings.language.pty_error(&error))?;
@@ -828,6 +841,45 @@ impl App {
         }
     }
 
+    /// 右クリックのメニューで選べるシェル. Windows 以外では空.
+    fn shell_menu(&self) -> ShellMenu {
+        let Some(mingw) = &self.settings.mingw else {
+            return ShellMenu::default();
+        };
+        let mut tabs = choices(true, mingw);
+        // 先頭は cmd.exe
+        let after = tabs.len().min(1);
+        tabs.splice(after..after, self.settings.powershell.iter().cloned());
+        // 管理者で開けるのは, cmd.exe と PowerShell. MinGW 系は, 普通の利用者の環境を使うので出さない
+        let admin = tabs
+            .iter()
+            .filter(|shell| shell.value == "cmd.exe" || self.settings.powershell.contains(shell))
+            .cloned()
+            .collect();
+        ShellMenu { tabs, admin }
+    }
+
+    /// 管理者として, 選んだシェルで新しいウィンドウを開く. 確認の画面でやめたときは, 何も出さない.
+    fn open_admin_window(&mut self, shell: &str) {
+        let language = self.settings.language;
+        let started = match &self.settings.program {
+            Some(program) => (self.settings.run_as_admin)(program, &[NEW_WINDOW, SHELL, shell]),
+            None => Err(language
+                .pick(
+                    "実行ファイルの場所が分かりません",
+                    "Unknown executable path",
+                )
+                .to_string()),
+        };
+        self.window_error = match started {
+            Ok(Elevated::Started | Elevated::Cancelled) => None,
+            Err(error) => Some(language.pick(
+                format!("管理者として開けません ({error})"),
+                format!("Could not open as administrator ({error})"),
+            )),
+        };
+    }
+
     /// 選んでいる画面の記録を, 止めるか, 保存先を選び始める.
     fn toggle_log(&mut self) {
         if self.session().logging() {
@@ -1021,13 +1073,13 @@ impl eframe::App for App {
         let (active_tab, active) = (tab.id, tab.active_pane);
         let arrangement = panes::arrange(&tab.root, body);
         let logging = self.session().logging();
-        let shells = match &self.settings.mingw {
-            Some(mingw) => choices(true, mingw),
-            None => Vec::new(),
-        };
+        let shells = self.shell_menu();
         let mut commands = self
             .tabbar
             .show(ui, bar, &items, active_tab, logging, &shells);
+        if let Some(shell) = self.tabbar.take_admin_request() {
+            self.open_admin_window(&shell);
+        }
         if let Some(shell) = self.tabbar.take_shell_request() {
             self.chosen_shell = Some(shell);
             self.apply(Command::NewTab);

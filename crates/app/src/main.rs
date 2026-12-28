@@ -5,11 +5,12 @@ use std::time::Duration;
 
 use eframe::egui;
 use rs_pty::shell::detect_mingw_shells;
-use rs_terminal_native::app::{App, Settings, NEW_WINDOW, TITLE};
+use rs_terminal_native::app::{App, Settings, NEW_WINDOW, SHELL, TITLE};
 use rs_terminal_native::update::{PendingUpdate, Source, Updates};
-use rs_terminal_native::{fonts, view};
+use rs_terminal_native::{elevate, fonts, view};
 use rs_terminal_native_core::config::default_path;
 use rs_terminal_native_core::language::Language;
+use rs_terminal_native_core::powershell;
 use rs_terminal_native_core::session::{login_shell, macos_shell};
 use rs_terminal_native_core::startup::{self, StartupLog};
 use rs_terminal_native_core::update::{self, Kind, Version};
@@ -45,6 +46,15 @@ fn installed_kind() -> Option<Kind> {
     let program = std::env::current_exe().ok()?;
     let get = |name: &str| std::env::var_os(name).map(Into::into);
     Kind::detect(&program, get, &update::run)
+}
+
+// 実際のファイルと環境変数を読むので, cargo test では確かめない (`powershell::detect` を確かめている).
+#[cfg(not(tarpaulin_include))]
+fn detect_powershell() -> Vec<rs_pty::shell::ShellChoice> {
+    if !cfg!(windows) {
+        return Vec::new();
+    }
+    powershell::detect(|name| std::env::var(name).ok(), std::path::Path::is_file)
 }
 
 // ウィンドウを開いてイベントループを回すだけなので, cargo test では確かめられない.
@@ -113,6 +123,10 @@ fn main() -> eframe::Result {
                 choose_log,
                 program: std::env::current_exe().ok(),
                 mingw: cfg!(windows).then(detect_mingw_shells),
+                powershell: detect_powershell(),
+                // 管理者のウィンドウは, 選んだシェルで開く
+                first_shell: std::env::args().skip_while(|arg| arg != SHELL).nth(1),
+                run_as_admin: elevate::run_as_admin,
                 language: Language::detect(
                     |name| std::env::var(name).ok(),
                     sys_locale::get_locale(),

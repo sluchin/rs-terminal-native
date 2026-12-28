@@ -50,7 +50,10 @@ impl Screen {
             choose_log: |_, _| None,
             program: None,
             mingw: None,
+            powershell: Vec::new(),
             data: data.map(|data| directory.join(data)),
+            first_shell: None,
+            run_as_admin: |_, _| Err("unused".to_string()),
             language: Language::default(),
         };
         let app = App::with_settings(context.clone(), settings, false).unwrap();
