@@ -3209,7 +3209,7 @@ dependencies = [
 
 [[package]]
 name = "rs-terminal-native"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "dirs",
  "eframe",
@@ -3228,7 +3228,7 @@ dependencies = [
 
 [[package]]
 name = "rs-terminal-native-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "alacritty_terminal",
  "chrono",
