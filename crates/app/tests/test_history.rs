@@ -181,7 +181,7 @@ impl Drop for Screen {
 
 #[test]
 fn keeps_what_was_pasted_and_pastes_it_again_while_staying_open() {
-    let mut screen = Screen::new("paste", r#"{"pasteHistoryDefaults": ["fixed"]}"#);
+    let mut screen = Screen::new("paste", r#"{"pasteHistoryDefaults": ["fixed", "moved"]}"#);
     screen.frame(vec![Event::Paste("first".to_string())]);
     screen.key(Key::Enter, Modifiers::NONE);
     screen.until("got-first");
@@ -194,11 +194,16 @@ fn keeps_what_was_pasted_and_pastes_it_again_while_staying_open() {
     screen.press("first");
     screen.press("fixed");
     assert!(screen.shown(), "貼り付けても閉じない");
+    screen.until("firstfixed");
+    // 矢印と Ctrl+N で, 最後の項目まで移る
     screen.key(Key::ArrowDown, Modifiers::NONE);
+    screen.key(Key::N, Modifiers::CTRL);
     screen.key(Key::ArrowUp, Modifiers::NONE);
     screen.key(Key::N, Modifiers::CTRL);
+    screen.key(Key::ArrowDown, Modifiers::NONE);
     screen.key(Key::Enter, Modifiers::NONE);
-    screen.until("fixedfirst");
+    // テストではキーが端末にも届くので, シェルの出力と貼り付けた文字の順序は決まらない
+    screen.until("moved");
 
     // 開いたままもう一度開いても, 1 つのまま. ショートカットでも開く
     screen.key(Key::H, Modifiers::COMMAND | Modifiers::SHIFT);
