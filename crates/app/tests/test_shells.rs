@@ -239,6 +239,18 @@ fn reports_an_administrator_window_that_cannot_open() {
 }
 
 #[test]
+fn reports_an_administrator_window_without_the_executable_path() {
+    let mut screen = Screen::with(PathBuf::from("/no/such/bash"), Language::Japanese, |s| {
+        s.program = None;
+    });
+    screen.choose(pos2(40.0, HEIGHT / 2.0), "管理者として cmd.exe を開く");
+    assert_eq!(
+        screen.app.messages(),
+        ["管理者として開けません (実行ファイルの場所が分かりません)"]
+    );
+}
+
+#[test]
 fn starts_the_first_tab_with_the_given_shell() {
     let bash = fake_shell("first");
     let shell = bash.to_string_lossy().into_owned();
