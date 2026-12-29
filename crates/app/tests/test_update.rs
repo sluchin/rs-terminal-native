@@ -343,3 +343,38 @@ fn stays_quiet_when_the_release_cannot_be_read() {
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(screen.find(AVAILABLE), None);
 }
+
+#[test]
+fn checks_for_updates_from_the_menu_even_when_off() {
+    let off = r#"{"checkForUpdates": false}"#;
+    let mut screen = Screen::new("menu-off", || Some(Kind::Deb), off);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(screen.find(AVAILABLE), None);
+    screen.click("≡");
+    screen.click("Check for updates");
+    screen.wait(AVAILABLE);
+}
+
+#[test]
+fn tells_from_the_menu_when_there_is_no_update_and_can_be_closed() {
+    let mut screen = Screen::new("up-to-date", || None, "{}");
+    // 更新を知らせる版ではなく, 動いている版 (0.1.0) と同じ版を, 最新として返す
+    *screen.manifest.lock().unwrap() = json("0.1.0", "http://unused");
+    screen.click("≡");
+    screen.click("Check for updates");
+    screen.wait("No updates found");
+    assert_eq!(screen.find(AVAILABLE), None);
+    screen.click("Close");
+    assert_eq!(screen.find("No updates found"), None);
+}
+
+#[test]
+fn shows_a_dismissed_version_again_from_the_menu() {
+    let mut screen = Screen::new("redismiss", || Some(Kind::Deb), "{}");
+    screen.wait(AVAILABLE);
+    screen.click("Close");
+    assert_eq!(screen.find(AVAILABLE), None);
+    screen.click("≡");
+    screen.click("Check for updates");
+    screen.wait(AVAILABLE);
+}

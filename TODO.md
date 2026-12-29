@@ -161,6 +161,7 @@ rs-terminal-native/
   - `cargo-packager` が対応しない形式は、別の道具を使う
 - [x] 自動更新 (Linux の `deb`、`rpm`、AppImage。Windows と macOS は、リリースページを開くだけ)
 - [x] 自動更新: 署名の鍵を作り、`crates/app/updater.pub` と GitHub の Environment に登録する (手順は `docs/release.md`)
+- [x] 「≡」のメニューの「更新を確認」。設定を止めていても、間隔と閉じた版を無視して、今すぐ調べ直す
 - [x] README と設定の説明
 
 ## 後で決めること

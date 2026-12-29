@@ -144,6 +144,8 @@ pub struct TabBar {
     about_requested: bool,
     /// 「≡」のメニューで, クリップボードの履歴を選んだか.
     history_requested: bool,
+    /// 「≡」のメニューで, 「更新を確認」を選んだか.
+    check_requested: bool,
 }
 
 /// 右クリックのメニューで選べるシェル.
@@ -194,6 +196,11 @@ impl TabBar {
     /// 「〜について」が選ばれていたら `true` を返して, 忘れます.
     pub fn take_about_request(&mut self) -> bool {
         std::mem::take(&mut self.about_requested)
+    }
+
+    /// 「更新を確認」が選ばれていたら `true` を返して, 忘れます.
+    pub fn take_check_request(&mut self) -> bool {
+        std::mem::take(&mut self.check_requested)
     }
 
     /// タブの列を描いて, 行う操作を返します.
@@ -400,6 +407,10 @@ impl TabBar {
             };
             if ui.button(log).clicked() {
                 self.log_toggled = true;
+            }
+            let check = language.pick("更新を確認", "Check for updates");
+            if ui.button(check).clicked() {
+                self.check_requested = true;
             }
             let about = language.pick(format!("{NAME} について"), format!("About {NAME}"));
             if ui.button(about).clicked() {

@@ -77,6 +77,10 @@ struct State {
     phase: Phase,
     /// 知らせを閉じた版.
     closed: Option<Version>,
+    /// 「更新を確認」で調べて, 新しい版が無かったか (一時的に知らせる).
+    up_to_date: bool,
+    /// 「更新を確認」で見つけたか (止めていても, `enable(false)` まで知らせる).
+    forced: bool,
 }
 
 struct Shared {
@@ -104,25 +108,51 @@ impl Shared {
         if !lock(&self.state).enabled {
             return;
         }
+        self.check_now(false);
+    }
+
+    /// 新しいリリースを調べる.
+    ///
+    /// # Arguments
+    ///
+    /// * `force` - 止めていても調べ, 閉じた版も知らせ直すか (「≡」のメニューの「更新を確認」).
+    ///   新しい版が無ければ, 一時的にそれを知らせる.
+    fn check_now(&self, force: bool) {
         let release = match update::latest(&self.source.manifest) {
             Ok(release) => release,
             Err(error) => return log::debug!("could not check for updates: {error}"),
         };
-        let known = lock(&self.state).release.as_ref() == Some(&release);
-        if known || self.source.current.is_none_or(|v| release.version <= v) {
+        if self.source.current.is_none_or(|v| release.version <= v) {
+            if force {
+                lock(&self.state).up_to_date = true;
+                self.context.request_repaint();
+            }
             return;
         }
-        let dismissed = self.source.dismissed.as_ref();
-        let dismissed = dismissed.and_then(|path| std::fs::read_to_string(path).ok());
+        let known = lock(&self.state).release.as_ref() == Some(&release);
+        if known && !force {
+            return;
+        }
+        // `force` のときは, 閉じた版の記録を見ずに, 必ず知らせる
+        let dismissed = (!force)
+            .then_some(self.source.dismissed.as_ref())
+            .flatten()
+            .and_then(|path| std::fs::read_to_string(path).ok());
         let kind = (self.source.kind)().filter(|kind| {
             !self.source.key.is_empty() && release.packages.contains_key(kind.name())
         });
         let mut state = lock(&self.state);
-        if dismissed.and_then(|text| Version::parse(text.trim())) == Some(release.version) {
-            state.closed = Some(release.version);
+        state.up_to_date = false;
+        if force {
+            state.forced = true;
         }
-        // もっと新しい版が出たら, ダウンロードは始めからになる
-        state.phase = Phase::Idle;
+        state.closed = (dismissed.and_then(|text| Version::parse(text.trim()))
+            == Some(release.version))
+        .then_some(release.version);
+        if !known {
+            // もっと新しい版が出たら, ダウンロードは始めからになる
+            state.phase = Phase::Idle;
+        }
         state.kind = kind;
         state.release = Some(release);
         drop(state);
@@ -178,30 +208,56 @@ impl Updates {
     }
 
     /// 更新を調べて知らせるかを決めます. 調べるようにしたときは, すぐに調べます.
+    /// 止めたときは, 「更新を確認」で見つけた知らせも隠します.
     pub fn enable(&self, enabled: bool) {
-        let before = std::mem::replace(&mut lock(&self.shared.state).enabled, enabled);
+        let mut state = lock(&self.shared.state);
+        let before = std::mem::replace(&mut state.enabled, enabled);
+        if !enabled {
+            state.forced = false;
+        }
+        drop(state);
         if enabled && !before {
             // 調べるスレッドは, `self` があるあいだ動いている
             let _ = self.wake.send(());
         }
     }
 
+    /// 今すぐ, 止めていても, 閉じた版も含めて調べ直します (「≡」のメニューの「更新を確認」).
+    pub fn check_now(&self) {
+        let shared = self.shared.clone();
+        thread::spawn(move || shared.check_now(true));
+    }
+
     /// 出す知らせ. 無ければ [`None`].
+    ///
+    /// 止めていても, 「更新を確認」で見つけた知らせは, 次に止めるまで出す.
     fn notice(&self) -> Option<(Release, Option<Kind>, Phase)> {
         let state = lock(&self.shared.state);
         let release = state.release.as_ref()?;
-        let shown = state.enabled && state.closed != Some(release.version);
+        let shown = (state.enabled || state.forced) && state.closed != Some(release.version);
         shown.then(|| (release.clone(), state.kind.clone(), state.phase))
+    }
+
+    /// 「更新を確認」で調べて, 新しい版が無かったか (一時的に知らせる).
+    fn up_to_date(&self) -> bool {
+        lock(&self.shared.state).up_to_date
     }
 
     /// 知らせの帯の高さ. 知らせが無ければ 0.
     pub fn height(&self) -> f32 {
-        self.notice().map_or(0.0, |_| HEIGHT)
+        if self.notice().is_some() || self.up_to_date() {
+            HEIGHT
+        } else {
+            0.0
+        }
     }
 
     /// 知らせの帯を描いて, ボタンの操作を受けます.
     pub fn show(&self, ui: &mut Ui, rect: Rect, language: Language) {
         let Some((release, kind, phase)) = self.notice() else {
+            if self.up_to_date() {
+                self.show_up_to_date(ui, rect, language);
+            }
             return;
         };
         let version = release.version;
@@ -247,6 +303,23 @@ impl Updates {
             lock(&self.shared.state).phase = Phase::Downloading;
             let shared = self.shared.clone();
             thread::spawn(move || shared.download(&release, kind));
+        }
+    }
+
+    /// 「更新を確認」で調べて, 新しい版が無かったときの, 一時的な知らせを描きます.
+    fn show_up_to_date(&self, ui: &mut Ui, rect: Rect, language: Language) {
+        ui.painter().rect_filled(rect, 0.0, BACKGROUND);
+        ui.painter().text(
+            pos2(rect.left() + 8.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            language.pick("新しい版はありません", "No updates found"),
+            FontId::proportional(13.0),
+            Color32::WHITE,
+        );
+        let mut right = rect.right();
+        if button(ui, rect, &mut right, language.pick("閉じる", "Close")) {
+            lock(&self.shared.state).up_to_date = false;
+            self.shared.context.request_repaint();
         }
     }
 

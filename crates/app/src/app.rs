@@ -1095,8 +1095,12 @@ impl eframe::App for App {
         if self.tabbar.take_window_request() {
             self.open_window();
         }
+        let check_requested = self.tabbar.take_check_request();
         if let Some(updates) = &self.updates {
             updates.show(ui, update_band, self.settings.language);
+            if check_requested {
+                updates.check_now();
+            }
         }
         if notice::show(ui, band, &messages) {
             self.dismissed = messages;
