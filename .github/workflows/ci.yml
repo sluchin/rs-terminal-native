@@ -39,6 +39,15 @@ jobs:
       - name: Test
         run: cargo test --no-fail-fast
 
+  # 依存の脆弱性, ライセンス, 出所を調べる (設定は deny.toml).
+  deny:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: cargo-deny
+        uses: EmbarkStudios/cargo-deny-action@v2
+
   # カバレッジ. 100% を下回ったら失敗する (対象と下限は tarpaulin.toml).
   coverage:
     runs-on: ubuntu-26.04
